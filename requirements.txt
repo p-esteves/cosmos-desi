@@ -1,0 +1,25 @@
+# Graph E-PINN Cosmological Emulator — Dependencies
+# ===================================================
+# JAX ecosystem (GPU-accelerated autodiff)
+jax[cuda12]>=0.4.30
+jaxlib>=0.4.30
+
+# Flax: Neural network library for JAX
+flax>=0.8.0
+
+# NumPyro: Probabilistic programming for Bayesian inference
+numpyro>=0.15.0
+
+# Jraph: Graph Neural Network library for JAX
+jraph>=0.0.6.dev0
+
+# Astropy: Astronomical coordinate transformations
+astropy>=6.0
+
+# Scientific computing
+scipy>=1.12
+numpy>=1.26
+
+# For CPU-only environments (uncomment and comment out cuda line):
+# jax>=0.4.30
+# jaxlib>=0.4.30
