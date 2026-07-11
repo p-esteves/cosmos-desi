@@ -1,37 +1,6 @@
 """
-svi_inference.py — Bayesian Inference Engine for Graph E-PINN
-=============================================================
-
-This module implements the probabilistic framework where the Vlasov-Poisson
-PDE residual is treated as a **probabilistic prior** (not an MSE penalty)
-within a NumPyro generative model, trained via Stochastic Variational
-Inference (SVI) maximizing the Evidence Lower Bound (ELBO).
-
-Key innovation: instead of
-    L = MSE_data + λ · MSE_physics       (standard PINN)
-we define:
-    log p(D, R=0 | θ) = log p(D|θ) + log p(R=0|θ)    (Bayesian PINN)
-
-where R is the PDE residual and θ are the network weights with prior p(θ).
-
-The ELBO objective becomes:
-    L_ELBO = E_q(θ)[log p(D|θ) + log p(R=0|θ)] - D_KL[q(θ) || p(θ)]
-
-This provides:
-    1. Automatic balancing of data fit vs. physics (no λ tuning)
-    2. Principled uncertainty quantification via the posterior q(θ)
-    3. Out-of-distribution detection via epistemic uncertainty
-
-CRITICAL DESIGN DECISION (v2):
-    Cosmological parameters Ωm and σ₈ are modeled as **direct latent
-    variables** in NumPyro, NOT as neural network outputs. This ensures
-    proper gradient flow through the ELBO and avoids the posterior
-    collapsing to sigmoid boundaries.
-
-References:
-    - Yang et al. (2021). B-PINNs: Bayesian PINNs. JCP.
-    - Amini et al. (2020). Deep Evidential Regression. NeurIPS.
-    - Blei et al. (2017). Variational Inference: A Review. JASA.
+svi_inference.py - Inferência Bayesiana e SVI
+Integra a restrição física como um prior dentro do modelo NumPyro.
 """
 
 import jax
@@ -50,9 +19,7 @@ from model_physics import (
 )
 
 
-# ============================================================================
-# 1. NUMPYRO BAYESIAN E-PINN MODEL (v2 — LATENT COSMOLOGY)
-# ============================================================================
+# Definição do Modelo Generativo NumPyro
 
 def bayesian_epinn_model(
     x_batch: jnp.ndarray,
@@ -69,50 +36,14 @@ def bayesian_epinn_model(
     H_conf: float = 1.0,
     use_flat_prior: bool = False,
 ):
-    """NumPyro generative model for the Evidential Graph PINN (v2).
-
-    KEY CHANGE from v1: Ωm and σ₈ are direct latent variables in NumPyro,
-    not outputs of a neural network head. This allows the variational guide
-    to learn q(Ωm) and q(σ₈) directly as simple Gaussians, rather than
-    trying to extract cosmological information through thousands of
-    correlated neural network weights.
-
-    Model structure:
-
-    1. **Cosmological latent variables**:
-       Ωm ~ N(0.315, 0.05²), σ₈ ~ N(0.811, 0.10²)
-       These are the primary science targets.
-
-    2. **Bayesian neural network**: p(θ) = N(0, prior_scale²)
-       over all PhaseSpaceNet weights. Predicts f, Φ, and NIG params.
-
-    3. **Data likelihood**: Student-t from the NIG evidential head.
-
-    4. **Physics prior (Poisson)**: Enforced via numpyro.factor.
-       ∇²Φ = (3/2) Ωm H² δ  →  connects Ωm to the network's Φ output.
-       This is the gradient pathway that makes Ωm identifiable from data.
-
-    Args:
-        x_batch: Input phase-space coordinates, shape (N, 7).
-        y_obs: Observed log-density field δ', shape (N,).
-        delta_obs: Observed density contrast δ, shape (N,).
-        hidden_dims: MLP hidden layer dimensions.
-        num_fourier: Number of Fourier features.
-        fourier_sigma: Fourier frequency scale.
-        prior_scale: Weight prior scale.
-        omega_m_prior_mean: Prior mean for Ωm.
-        omega_m_prior_std: Prior std for Ωm.
-        sigma8_prior_mean: Prior mean for σ₈.
-        sigma8_prior_std: Prior std for σ₈.
-        H_conf: Conformal Hubble parameter.
-        use_flat_prior: If True, use Uniform priors instead of TruncatedNormal
-            for Ωm and σ₈. This tests whether the data inform the posteriors.
+    """
+    Modelo generativo para SVI.
+    Variáveis cosmológicas são incluídas como priors diretos para estabilizar
+    a amostragem durante a otimização ELBO.
     """
     N = x_batch.shape[0]
 
-    # ------------------------------------------------------------------
-    # 1. COSMOLOGICAL LATENT VARIABLES (the science targets)
-    # ------------------------------------------------------------------
+    # Variáveis Latentes Cosmológicas
     # These are direct latent variables — the guide learns q(Ωm) and q(σ₈)
     # as simple Normal distributions, ensuring proper gradient flow.
     if use_flat_prior:
@@ -138,9 +69,7 @@ def bayesian_epinn_model(
             ),
         )
 
-    # ------------------------------------------------------------------
-    # 2. BAYESIAN NEURAL NETWORK — Prior over weights
-    # ------------------------------------------------------------------
+    # Rede Neural (Priors dos pesos)
     net = random_flax_module(
         "epinn",
         PhaseSpaceNet(
@@ -152,9 +81,7 @@ def bayesian_epinn_model(
         input_shape=(7,),
     )
 
-    # ------------------------------------------------------------------
-    # 3. FORWARD PASS — Predictions at all points
-    # ------------------------------------------------------------------
+    # Forward pass
     f_pred, phi_pred, evid_params = jax.vmap(net)(x_batch)
     gamma, nu, alpha, beta = evid_params
 
@@ -176,9 +103,7 @@ def bayesian_epinn_model(
     numpyro.deterministic("aleatoric_var", aleatoric_var.squeeze())
     numpyro.deterministic("epistemic_var", epistemic_var.squeeze())
 
-    # ------------------------------------------------------------------
-    # 4. DATA LIKELIHOOD — Evidential Student-t
-    # ------------------------------------------------------------------
+    # Likelihood dos dados
     # Reuse already-clipped NIG parameters from above
     df = 2.0 * alpha_safe.squeeze()
     loc = gamma.squeeze()
@@ -193,9 +118,7 @@ def bayesian_epinn_model(
             obs=y_obs,
         )
 
-    # ------------------------------------------------------------------
-    # 5. PHYSICS PRIOR — Poisson equation via numpyro.factor
-    # ------------------------------------------------------------------
+    # Poisson Eq embutida via fator
     # The Poisson equation: ∇²Φ = (3/2) Ωm H² δ
     # We enforce this as a soft constraint connecting Ωm to the network's
     # potential output Φ. The key insight: the network predicts Φ(x) at
@@ -231,9 +154,7 @@ def bayesian_epinn_model(
             -0.5 * jnp.sum(physics_mismatch**2) / (sigma_physics**2 + 1e-6)
         )
 
-    # ------------------------------------------------------------------
-    # 6. σ₈ CONSTRAINT — amplitude of density fluctuations
-    # ------------------------------------------------------------------
+    # Restrição p/ sigma8
     # σ₈ controls the amplitude of δ. We use the observed variance of
     # the density field as a proxy: Var(δ) ∝ σ₈².
     if delta_obs is not None:
@@ -245,9 +166,7 @@ def bayesian_epinn_model(
         )
 
 
-# ============================================================================
-# 2. SVI TRAINING LOOP
-# ============================================================================
+# Ciclo de Otimização SVI
 
 def create_svi(
     model_fn,
@@ -337,9 +256,7 @@ def train_svi(
     return svi_state, losses
 
 
-# ============================================================================
-# 3. POSTERIOR PREDICTIVE UTILITIES
-# ============================================================================
+# Funções Utilitárias para Inferência Posterior
 
 def get_posterior_samples(
     svi: SVI,

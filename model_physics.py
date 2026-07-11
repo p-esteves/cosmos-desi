@@ -1,26 +1,6 @@
 """
-model_physics.py — Physics Engine for Graph E-PINN Cosmological Emulator
-=========================================================================
-
-This module implements:
-1. PhaseSpaceNet: A Flax neural network that maps 7D phase-space coordinates
-   (x, y, z, vx, vy, vz, τ) to the phase-space distribution f, gravitational
-   potential Φ, evidential (NIG) uncertainty parameters, and cosmological
-   parameter predictions (Ωm, σ8).
-
-2. Vlasov-Poisson residual computation via composable jax.grad, enforcing
-   the collisionless Boltzmann equation in comoving/conformal coordinates:
-
-       ∂f/∂τ + (v/a)·∇_x f − ∇_x Φ · ∇_v f = 0
-
-3. Poisson equation residual:
-
-       ∇²Φ = (3/2) Ωm H_conf² δ
-
-References:
-    - Peebles, P.J.E. (1980). The Large-Scale Structure of the Universe.
-    - Amini et al. (2020). Deep Evidential Regression. NeurIPS.
-    - Raissi et al. (2019). Physics-informed neural networks. JCP.
+model_physics.py - Mecanismo físico para o emulador cosmológico Graph E-PINN.
+Implementa o cálculo dos resíduos de Vlasov-Poisson utilizando Flax e jax.grad.
 """
 
 import jax
@@ -29,24 +9,10 @@ from flax import linen as nn
 from functools import partial
 from typing import Tuple, Callable, Optional
 
-# ============================================================================
-# 1. FOURIER FEATURE ENCODING
-# ============================================================================
-
 class FourierFeatures(nn.Module):
-    """Random Fourier Feature encoding for improved high-frequency learning.
-
-    Maps input coordinates x ∈ ℝ^d to:
-        γ(x) = [sin(2π B x), cos(2π B x)]  ∈ ℝ^{2·num_features}
-
-    where B is a fixed random matrix sampled from N(0, σ²).
-    This helps neural networks learn high-frequency PDE solutions
-    (Tancik et al., 2020 — Fourier Features Let Networks Learn
-    High Frequency Functions in Low Dimensional Domains).
-
-    Attributes:
-        num_features: Number of Fourier basis functions.
-        sigma: Standard deviation of the frequency matrix B.
+    """
+    Random Fourier Feature encoding para otimizar o aprendizado de altas frequências.
+    Baseado no mapeamento proposto por Tancik et al. (2020).
     """
     num_features: int = 128
     sigma: float = 10.0
@@ -64,42 +30,14 @@ class FourierFeatures(nn.Module):
         return jnp.concatenate([jnp.sin(x_proj), jnp.cos(x_proj)], axis=-1)
 
 
-# ============================================================================
-# 2. PHASE-SPACE NEURAL NETWORK
-# ============================================================================
+# Arquitetura da Rede Neural
 
 class PhaseSpaceNet(nn.Module):
-    """Neural network mapping 7D phase-space to physical quantities.
-
-    Architecture:
-        Input: (x, y, z, vx, vy, vz, τ) ∈ ℝ⁷
-          ↓
-        [Fourier Feature Encoding] → ℝ^{2·num_fourier}
-          ↓
-        [Residual MLP] — hidden_dims layers with SiLU + skip connections
-          ↓  ↓  ↓
-        Head 1: f (phase-space distribution, scalar)
-        Head 2: Φ (gravitational potential, scalar)
-        Head 3: (γ, ν, α, β) — NIG evidential parameters
-
-    Note: Cosmological parameters (Ωm, σ8) are NOT predicted by this
-    network. They are modeled as direct latent variables in the NumPyro
-    model for proper gradient flow during SVI.
-
-    The evidential head outputs parameters of a Normal-Inverse-Gamma
-    distribution following Amini et al. (2020):
-        - γ: predicted mean
-        - ν > 0: virtual evidence for the mean (softplus)
-        - α > 1: shape of inverse-gamma (softplus + 1)
-        - β > 0: scale of inverse-gamma (softplus)
-
-    Aleatoric uncertainty: E[σ²] = β / (α - 1)
-    Epistemic uncertainty:  Var[μ] = β / (ν(α - 1))
-
-    Attributes:
-        hidden_dims: Sequence of hidden layer widths.
-        num_fourier: Number of Fourier features.
-        fourier_sigma: Scale of Fourier frequency matrix.
+    """
+    Mapeia as coordenadas de espaço de fase 7D para as predições físicas (f, phi) e 
+    parâmetros da distribuição Normal-Inverse-Gamma.
+    Os parâmetros cosmológicos (Ωm, σ8) são definidos diretamente no NumPyro 
+    como variáveis latentes para preservar o fluxo do gradiente.
     """
     hidden_dims: Tuple[int, ...] = (256, 256, 256, 256)
     num_fourier: int = 128
@@ -152,9 +90,7 @@ class PhaseSpaceNet(nn.Module):
         return f, phi, evidential_params
 
 
-# ============================================================================
-# 3. VLASOV-POISSON RESIDUAL VIA JAX.GRAD
-# ============================================================================
+# Cálculo dos Resíduos Vlasov-Poisson (Autodiff)
 
 def make_scalar_net_f(apply_fn: Callable, params: dict) -> Callable:
     """Create a scalar-valued function f(x,y,z,vx,vy,vz,τ) → scalar.
@@ -201,33 +137,9 @@ def vlasov_poisson_residual(
     tau: float,
     scale_factor: float = 1.0
 ) -> float:
-    """Compute the Vlasov-Poisson PDE residual at a single phase-space point.
-
-    The collisionless Boltzmann (Vlasov) equation in comoving coordinates
-    and conformal time reads:
-
-        R_VP = ∂f/∂τ + (1/a)(v · ∇_x f) − (∇_x Φ) · (∇_v f) = 0
-
-    where:
-        - f(x, v, τ) is the phase-space distribution function
-        - Φ(x, τ) is the gravitational potential
-        - a is the cosmological scale factor
-        - v = (vx, vy, vz) is the peculiar velocity
-        - ∇_x and ∇_v are gradients w.r.t. position and velocity
-
-    This function computes R_VP using composable jax.grad, treating the
-    network output as a differentiable function of its scalar inputs.
-
-    Args:
-        apply_fn: Network apply function.
-        params: Network parameters.
-        x, y, z: Comoving spatial coordinates.
-        vx, vy, vz: Peculiar velocity components.
-        tau: Conformal time.
-        scale_factor: Cosmological scale factor a(τ).
-
-    Returns:
-        Scalar residual R_VP (should be ≈ 0 if physics is satisfied).
+    """
+    Calcula o resíduo da equação de Vlasov (collisionless Boltzmann).
+    As derivadas parciais são compostas individualmente via jax.grad.
     """
     net_f = make_scalar_net_f(apply_fn, params)
     net_phi = make_scalar_net_phi(apply_fn, params)
@@ -250,7 +162,7 @@ def vlasov_poisson_residual(
     dphi_dy = jax.grad(net_phi, argnums=1)(x, y, z, vx, vy, vz, tau)
     dphi_dz = jax.grad(net_phi, argnums=2)(x, y, z, vx, vy, vz, tau)
 
-    # Vlasov equation: ∂f/∂τ + (1/a)(v·∇_x f) − (∇_x Φ)·(∇_v f) = 0
+    # Termo de advecção (escala com a^(-1) para coordenadas comóveis)
     advection = (1.0 / scale_factor) * (
         vx * df_dx + vy * df_dy + vz * df_dz
     )
@@ -272,31 +184,8 @@ def poisson_residual(
     H_conf: float = 1.0,
     delta: float = 0.0
 ) -> float:
-    """Compute the Poisson equation residual at a single spatial point.
-
-    The Poisson equation in comoving coordinates relates the gravitational
-    potential Φ to the density contrast δ:
-
-        ∇²Φ = (3/2) Ωm H_conf² δ
-
-    where:
-        - ∇² = ∂²/∂x² + ∂²/∂y² + ∂²/∂z² is the spatial Laplacian
-        - Ωm is the matter density parameter
-        - H_conf = aH is the conformal Hubble parameter
-        - δ = ρ/ρ̄ − 1 is the density contrast
-
-    Args:
-        apply_fn: Network apply function.
-        params: Network parameters.
-        x, y, z: Comoving spatial coordinates.
-        vx, vy, vz: Peculiar velocity (passed for consistent interface).
-        tau: Conformal time.
-        omega_m: Matter density parameter Ωm.
-        H_conf: Conformal Hubble parameter H_conf = aH.
-        delta: Local density contrast δ (from data or network).
-
-    Returns:
-        Scalar residual R_Poisson (should be ≈ 0).
+    """
+    Resíduo da Equação de Poisson.
     """
     net_phi = make_scalar_net_phi(apply_fn, params)
 
@@ -321,9 +210,7 @@ def poisson_residual(
     return residual
 
 
-# ============================================================================
-# 4. BATCHED (VMAPPED) RESIDUAL FUNCTIONS
-# ============================================================================
+# Funções vetorizadas (vmap) para processamento em lote
 
 def make_batched_vlasov_residual(
     apply_fn: Callable,
@@ -378,9 +265,7 @@ def make_batched_poisson_residual(
     return jax.vmap(single_residual)
 
 
-# ============================================================================
-# 5. EVIDENTIAL UNCERTAINTY UTILITIES
-# ============================================================================
+# Funções auxiliares para incerteza evidente
 
 def evidential_uncertainties(
     gamma: jnp.ndarray,
@@ -414,9 +299,7 @@ def evidential_uncertainties(
     return aleatoric_var, epistemic_var
 
 
-# ============================================================================
-# 6. CONVENIENCE: MODEL INITIALIZATION
-# ============================================================================
+
 
 def create_model(
     rng_key: jnp.ndarray,

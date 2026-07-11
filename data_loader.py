@@ -1,15 +1,11 @@
 """
-data_loader.py - Ingestao de Dados DESI DR1 e Construcao de Grafo
-==================================================================
+data_loader.py - Ingestão de Dados DESI DR1 e Construção de Grafo
 
-Pipeline completo: Download DESI DR1 -> (RA, DEC, z) -> (x,y,z) comoving
--> kNN Graph -> delta' = ln(1+delta)
-
-Fontes oficiais:
-    - LSS Catalogs: https://data.desi.lbl.gov/public/dr1/survey/catalogs/dr1/LSS/iron/LSScats/v1.5/
-    - Tracers disponiveis: LRG, QSO, ELG_LOPnotqso, BGS_BRIGHT, BGS_ANY
-
-Referencia: DESI Collaboration, Ross et al. (2025). DESI DR1 LSS Catalogs.
+Pipeline de processamento:
+- Download de catálogos DESI DR1.
+- Conversão de coordenadas (RA, DEC, z) para comóveis cartesianas.
+- Construção de grafos kNN para modelagem espacial.
+- Estimativa do campo de densidade log-normal.
 """
 
 import os
@@ -27,9 +23,7 @@ import astropy.units as u
 
 logger = logging.getLogger(__name__)
 
-# ============================================================================
-# CONSTANTES DO DESI DR1
-# ============================================================================
+# Definições de constantes e repositórios do DESI DR1
 
 DESI_BASE_URL = (
     "https://data.desi.lbl.gov/public/dr1/survey/catalogs/"
@@ -52,9 +46,7 @@ AVAILABLE_TRACERS: Dict[str, Tuple[str, int]] = {
 DEFAULT_TRACER = "LRG_NGC"
 
 
-# ============================================================================
-# 1. DOWNLOAD DO CATALOGO DESI DR1
-# ============================================================================
+# Procedimentos de Download
 
 def download_desi_catalog(
     tracer: str = DEFAULT_TRACER,
@@ -114,9 +106,7 @@ def download_desi_catalog(
     return str(local_path)
 
 
-# ============================================================================
-# 2. LEITURA DO FITS COM CONTROLE DE MEMORIA
-# ============================================================================
+# Manipulação e Carregamento de Arquivos FITS
 
 def load_desi_fits(
     fits_path: str,
@@ -181,9 +171,7 @@ def load_desi_fits(
     return {"ra": ra, "dec": dec, "z": z, "weight": weight}
 
 
-# ============================================================================
-# 3. CONVERSAO COSMOLOGICA: (RA, DEC, z) -> (x, y, z) COMOVEL
-# ============================================================================
+# Geometria Cosmológica e Transformação de Coordenadas
 
 def radec_to_comoving(
     ra: np.ndarray,
@@ -234,9 +222,7 @@ def radec_to_comoving(
     return x, y, z_cart
 
 
-# ============================================================================
-# 4. CONSTRUCAO DO GRAFO kNN
-# ============================================================================
+# Construção de Topologia kNN
 
 def build_knn_graph(
     positions: np.ndarray,
@@ -289,9 +275,7 @@ def build_knn_graph(
     }
 
 
-# ============================================================================
-# 5. ESTIMACAO DE DENSIDADE E TRANSFORMACAO LOG-NORMAL
-# ============================================================================
+# Estimativa de Campo de Densidade e Transformação de Variáveis
 
 def compute_log_density(
     positions: np.ndarray,
@@ -345,9 +329,7 @@ def compute_log_density(
     return delta.astype(np.float32), delta_prime.astype(np.float32)
 
 
-# ============================================================================
-# 6. GERADOR DE CATALOGO SINTETICO (PARA TESTES SEM DOWNLOAD)
-# ============================================================================
+# Geração de Simulações Sintéticas
 
 def generate_synthetic_catalog(
     n_galaxies: int = 10000,
@@ -403,9 +385,7 @@ def generate_synthetic_catalog(
     }
 
 
-# ============================================================================
-# 7. PIPELINE COMPLETO: DESI DR1 -> GRAFO PRONTO PARA JAX
-# ============================================================================
+# Integração do Pipeline de Dados
 
 def prepare_desi_data(
     tracer: str = DEFAULT_TRACER,
@@ -510,9 +490,7 @@ def prepare_desi_data(
     }
 
 
-# ============================================================================
-# CLI: Execucao direta para teste
-# ============================================================================
+# CLI para Execução de Rotinas de Teste
 
 if __name__ == "__main__":
     import argparse

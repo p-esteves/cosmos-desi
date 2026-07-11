@@ -1,24 +1,11 @@
 """
-main.py — Orchestrator for Graph E-PINN Cosmological Emulator
-===============================================================
+main.py - Pipeline Principal de Execução (Graph E-PINN)
 
-End-to-end pipeline:
-    1. Load/generate galaxy catalog
-    2. Build phase-space graph
-    3. Initialize PhaseSpaceNet
-    4. Run Bayesian SVI training (physics as prior, Ωm/σ₈ as latent)
-    5. Extract posterior cosmological parameters
-    6. Report uncertainties (aleatoric + epistemic)
-
-Usage:
-    # Synthetic test run (no download required):
-    python main.py --synthetic --n-galaxies 2000 --steps 1000
-
-    # Real DESI DR1 data (auto-download LRG NGC, 50k galaxias):
-    python main.py --tracer LRG_NGC --max-rows 50000 --steps 2000
-
-    # Full DESI LRG catalog:
-    python main.py --tracer LRG_NGC --max-rows 0 --steps 5000
+Fluxo principal:
+1. Carregamento dos catálogos (DESI ou sintéticos).
+2. Construção da representação em espaço de fase.
+3. Inicialização e treinamento SVI.
+4. Extração da distribuição posterior dos parâmetros cosmológicos.
 """
 
 import argparse
@@ -113,18 +100,12 @@ def main():
     args = parse_args()
     rng_key = jax.random.PRNGKey(args.seed)
 
-    print("=" * 60)
-    print("  Graph E-PINN Cosmological Emulator (v2)")
-    print("  Evidential Physics-Informed Neural Network")
-    print("  Ωm and σ₈ as direct latent variables")
-    print("=" * 60)
+    print("\n[Inicializando Pipeline SVI - Graph E-PINN]")
     print(f"  Device: {jax.devices()[0]}")
     print(f"  JAX version: {jax.__version__}")
     print()
 
-    # ------------------------------------------------------------------
-    # STEP 1: DATA LOADING
-    # ------------------------------------------------------------------
+    # 1. Carregamento de Dados
     print("[1/4] Loading data...")
     t0 = time.time()
 
@@ -155,9 +136,7 @@ def main():
     print(f"  -> delta std: {float(jnp.std(delta_obs)):.4f}")
     print(f"  -> Time: {time.time() - t0:.2f}s")
 
-    # ------------------------------------------------------------------
-    # STEP 2: MODEL INITIALIZATION
-    # ------------------------------------------------------------------
+    # 2. Inicialização da Rede e Parâmetros
     print("\n[2/4] Initializing PhaseSpaceNet...")
     t0 = time.time()
 
@@ -176,9 +155,7 @@ def main():
     print(f"  -> Fourier features: {args.num_fourier}")
     print(f"  -> Time: {time.time() - t0:.2f}s")
 
-    # ------------------------------------------------------------------
-    # STEP 3: SVI TRAINING (Ωm, σ₈ as latent variables)
-    # ------------------------------------------------------------------
+    # 3. Otimização SVI (Evidência Bayesiana)
     print(f"\n[3/4] Running SVI training ({args.steps} steps)...")
     print("  -> Ωm prior: N(0.315, 0.05²) truncated to [0.05, 0.60]")
     print("  -> σ₈ prior: N(0.811, 0.10²) truncated to [0.30, 1.40]")
@@ -205,9 +182,7 @@ def main():
     train_time = time.time() - t0
     print(f"  -> Training time: {train_time:.2f}s")
 
-    # ------------------------------------------------------------------
-    # STEP 4: POSTERIOR ANALYSIS
-    # ------------------------------------------------------------------
+    # 4. Amostragem da Distribuição Posterior
     print(f"\n[4/4] Drawing {args.num_posterior_samples} posterior samples...")
     t0 = time.time()
 
@@ -228,12 +203,8 @@ def main():
     summary = summarize_posterior(samples)
     print(f"  -> Time: {time.time() - t0:.2f}s")
 
-    # ------------------------------------------------------------------
-    # RESULTS
-    # ------------------------------------------------------------------
-    print("\n" + "=" * 60)
-    print("  POSTERIOR COSMOLOGICAL PARAMETERS")
-    print("=" * 60)
+    # Compilação de Resultados
+    print("\n[Parâmetros Cosmológicos Inferidos (Distribuição Posterior)]")
 
     if "Omega_m" in summary:
         om = summary["Omega_m"]
@@ -247,9 +218,7 @@ def main():
 
     print("=" * 60)
 
-    # ------------------------------------------------------------------
-    # SAVE RESULTS
-    # ------------------------------------------------------------------
+    # Exportação de Dados
     tracer_name = "synthetic" if args.synthetic else args.tracer
     results = {
         "tracer": tracer_name,
