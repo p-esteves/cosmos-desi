@@ -24,6 +24,7 @@ MANIFEST
 
 # Temporary transfer zips
 cosmos_desi_artifacts.zip
+desi_real_artifacts.zip
 
 # Jupyter Notebook
 .ipynb_checkpoints
