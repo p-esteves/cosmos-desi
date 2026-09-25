@@ -10,7 +10,7 @@
 
 \begin{document}
 
-\title{Bayesian Spatial Modeling of Galaxy Density Fields via Evidential Graph Networks and Discrete Poisson Priors}
+\title{Bayesian Spatial Modeling of Galaxy Density Fields via Evidential Neural Networks and Discrete Graph-Laplacian Priors}
 
 \author{Pietro de Oliveira Esteves}
 \email{pietro.e@alu.ufc.br}
@@ -19,7 +19,7 @@
 \date{\today}
 
 \begin{abstract}
-Standard Simulation-Based Inference (SBI) pipelines for extracting cosmological parameters from galaxy surveys are vulnerable to model misspecification when confronted with out-of-distribution (OOD) observational data. We present a novel framework---the Evidential Graph Physics-Informed Neural Network (Graph E-PINN)---designed for field-level cosmological inference on irregular point clouds. Galaxy positions are structured into a continuous, mesh-free graph via $k$-nearest neighbor (kNN) construction in comoving coordinates $(x, y, z, a)$, where $a(z) = (1+z)^{-1} \in [0, 1]$ is the normalized scale factor, eliminating the information loss inherent in grid voxelization or power spectrum compression. The gravitational potential $\Phi$ is constrained directly on the graph topology via a discrete mesh-free Poisson operator $\nabla^2 \Phi = \frac{3}{2}\frac{\Omega_m}{b} H_0^2 \delta_g$, while a Normal-Inverse-Gamma (NIG) evidential head provides closed-form decomposition of aleatoric and epistemic uncertainties without ensemble sampling. We validate the framework on both synthetic mock catalogs ($N = 3{,}000$ galaxies) with known ground truth and observational data from the Dark Energy Spectroscopic Instrument (DESI) Data Release 1 (DR1) Luminous Red Galaxy (LRG) clustering catalog ($N = 5{,}000$, $\bar{z} = 0.746$). On real DESI data, the model yields $\Omega_m = 0.381 \pm 0.022$ (90\% CI: $[0.344, 0.419]$), $\sigma_8 = 0.660 \pm 0.025$ (90\% CI: $[0.616, 0.700]$), and galaxy bias $b = 2.68 \pm 0.08$ (90\% CI: $[2.55, 2.82]$), with the invariant ratio $\Omega_m / b = 0.1420$ closely matching theoretical fiducial expectations ($\approx 0.1432$, $< 1\%$ discrepancy). Under synthetic OOD spatial selection corruption, the no-physics baseline suffers severe parameter drift ($\Omega_m = 0.440 \pm 0.021$), whereas the Poisson prior maintains regularized inference ($\Omega_m = 0.383 \pm 0.023$), demonstrating robust parameter-level protection against model misspecification.
+Simulation-Based Inference (SBI) pipelines for extracting cosmological parameters from spectroscopic galaxy surveys are vulnerable to model misspecification when confronted with unmodeled observational systematics. We present an evidential physics-informed neural modeling framework designed for continuous, field-level inference on irregular galaxy point clouds without voxel grid binning or summary-statistic compression. The architecture couples a continuous coordinate neural network parameterized with Fourier feature embeddings to a discrete spatial graph-Laplacian operator that enforces the comoving Poisson equation $\nabla^2 \Phi = \frac{3}{2}\frac{\Omega_m}{b} H_0^2 \delta_g$ directly over a $k$-nearest neighbor (kNN) point-cloud topology. A Normal-Inverse-Gamma (NIG) evidential head provides single-pass decomposition of aleatoric and epistemic uncertainties. We evaluate the framework on controlled synthetic log-normal mock catalogs ($N = 3{,}000$) with known cosmological ground truth ($\Omega_m^{\text{true}} = 0.315$, $\sigma_8^{\text{true}} = 0.811$, $b^{\text{true}} = 2.0$), demonstrating that the physics prior acts as an indispensable regularizing anchor: removing the Poisson constraint leads to severe parameter drift ($\Omega_m = 0.440 \pm 0.021$). Under synthetic spatial selection corruption, the physics prior preserves parameter-level regularization ($\Omega_m = 0.383 \pm 0.023$), although the global epistemic variance does not exhibit a significant spike at this sample scale (spike ratio $\approx 1.0\times$). Finally, as an observational pipeline stress test, we apply the framework to a sub-sample of $N = 5{,}000$ Luminous Red Galaxies from the DESI DR1 catalog ($\bar{z} = 0.746$), completing 800 variational steps in 637.2s on a single GPU. We analyze the resulting posterior constraints ($\Omega_m = 0.381 \pm 0.022$, $\sigma_8 = 0.660 \pm 0.025$, $b = 2.68 \pm 0.08$) and discuss the sources of discrepancy relative to the official DESI DR1 full-shape consensus ($\Omega_m = 0.296 \pm 0.010$, $\sigma_8 = 0.842 \pm 0.034$), highlighting the critical role of sparse sampling and observational survey geometry in neural field modeling.
 \end{abstract}
 
 \keywords{Cosmology, Large-Scale Structure, Physics-Informed Neural Networks, Evidential Deep Learning, DESI DR1}
@@ -34,11 +34,11 @@ Modern Simulation-Based Inference (SBI) methods \cite{Cranmer2020, VillaescusaNa
 
 Physics-Informed Neural Networks (PINNs) \cite{Raissi2019, Karniadakis2021} offer a complementary paradigm by embedding governing differential equations into the model architecture. Recent work has demonstrated that physics-informed regularization effectively filters measurement uncertainty and achieves robust parameter discovery under severe noise conditions \cite{Esteves2026_NLSE}. However, standard PINNs treat PDE residuals as arbitrary penalty hyperparameters, lacking principled uncertainty propagation. Bayesian extensions (B-PINNs) \cite{Yang2021} address this gap via Hamiltonian Monte Carlo, but at prohibitive computational cost for large-scale point clouds.
 
-In this work, we propose a synthesis of three methodological innovations to address these limitations:
+In this work, we propose a synthesis of three methodological components to address these challenges:
 \begin{enumerate}
-    \item \textbf{Mesh-free graph representation:} The discrete galaxy catalog is structured into a continuous point cloud with $k$-nearest neighbor (kNN) connectivity in comoving space $(x, y, z, a)$ \cite{Bronstein2021}, avoiding artificial grid interpolations \cite{Li2020, Belkin2003}.
-    \item \textbf{Discrete Graph Laplacian Poisson prior:} The Poisson equation connecting matter density contrast $\delta$ to the gravitational potential $\Phi$ is enforced directly on the graph via a discrete mesh-free Laplacian operator $\nabla^2 \Phi$, incorporated as a probabilistic prior in a NumPyro generative model.
-    \item \textbf{Evidential uncertainty quantification:} A Normal-Inverse-Gamma (NIG) output head \cite{Amini2020} provides closed-form aleatoric/epistemic uncertainty decomposition without ensemble overhead, flagging data-sparse or systematic-dominated regions.
+    \item \textbf{Continuous coordinate representation on point clouds:} Galaxy positions define an irregular point cloud in comoving space $(x, y, z, a)$ \cite{Bronstein2021}. Rather than discretizing space into Cartesian voxel grids, we parameterize the underlying fields continuously via coordinate neural networks with random Fourier features \cite{Tancik2020}.
+    \item \textbf{Discrete Graph-Laplacian Poisson prior:} The gravitational Poisson equation connecting galaxy density contrast $\delta_g$ to the gravitational potential $\Phi$ is evaluated on a $k$-nearest neighbor (kNN) point cloud graph via a discrete spatial Laplacian operator \cite{Belkin2003, Li2020}, incorporated as a generative probabilistic prior in NumPyro. Decoupling the continuous coordinate network from the discrete graph operator avoids the memory overhead and oversmoothing characteristic of deep message-passing graph neural networks.
+    \item \textbf{Evidential uncertainty decomposition:} A Normal-Inverse-Gamma (NIG) output head \cite{Amini2020} yields closed-form aleatoric and epistemic uncertainty estimates in a single forward pass, providing intrinsic diagnostic signals without Monte Carlo ensemble sampling.
 \end{enumerate}
 
 \section{Data and Graph Representation}
@@ -57,10 +57,10 @@ Observed angular coordinates $(\alpha, \delta, z)$ are mapped to comoving Cartes
 \end{align}
 where $E(z) = \sqrt{\Omega_m (1+z)^3 + \Omega_\Lambda}$. The normalized scale factor $a(z) = (1+z)^{-1} \in [0, 1]$ serves as the continuous expansion coordinate.
 
-While the ingestion pipeline is directly interfaced with the DESI DR1 FITS tables, the empirical validation in Section~\ref{sec:results} employs synthetic mock catalogs ($N=3{,}000$) constructed within matching comoving spatial bounds to evaluate parameter recovery against known cosmological ground truth.
+The methodology is evaluated in two complementary settings: first, controlled synthetic mock catalogs ($N=3{,}000$) constructed within matching comoving spatial bounds to benchmark parameter recovery against known ground truth; second, an observational sample of $N=5{,}000$ galaxies extracted directly from the DESI DR1 LRG catalog to assess pipeline performance under real observational coordinates.
 
 \subsection{Graph Construction and Log-Normal Density}
-Galaxy positions define a point cloud $\mathcal{P} = \{\vec{x}_i\}_{i=1}^N \subset \mathbb{R}^3$. We construct a directed $k$-nearest neighbor graph $\mathcal{G} = (\mathcal{V}, \mathcal{E})$ using a \texttt{cKDTree} with $k = 16$, yielding $|\mathcal{E}| = k N$ directed edges with squared distances $r_{ij}^2 = \|\vec{x}_j - \vec{x}_i\|^2$. The choice of $k=16$ was selected from sensitivity evaluations across $k \in \{8, 16, 32\}$, balancing spatial resolution and discrete Laplacian numerical stability. To prevent edge data leakage across validation splits, the dataset is partitioned into 80\% training and 20\% test nodes, and the training graph is constructed strictly over training node indices.
+Galaxy positions define a point cloud $\mathcal{P} = \{\vec{x}_i\}_{i=1}^N \subset \mathbb{R}^3$. We construct a directed $k$-nearest neighbor graph $\mathcal{G} = (\mathcal{V}, \mathcal{E})$ using a \texttt{cKDTree} with $k = 16$, yielding $|\mathcal{E}| = k N$ directed edges with squared distances $r_{ij}^2 = \|\vec{x}_j - \vec{x}_i\|^2$. The choice of $k=16$ was selected following the manifold Laplacian scaling analysis of Belkin and Niyogi \cite{Belkin2003}, balancing spatial resolution and discrete Laplacian numerical stability. To prevent edge data leakage across validation splits, the dataset is partitioned into 80\% training and 20\% test nodes, and the training graph is constructed strictly over training node indices.
 
 The local density contrast is estimated via a kNN density estimator:
 \begin{equation}
@@ -72,34 +72,35 @@ where $r_k(\vec{x}_i)$ is the distance to the $k$-th nearest neighbor and $\bar{
 \end{equation}
 which compresses the dynamic range across voids and halos, regularizing gradient updates.
 
-\section{Methodology: Graph E-PINN}
+\section{Methodology: Evidential Neural Fields with Graph-Laplacian Priors}
 
 \subsection{Neural Architecture}
-We parameterize the predictive density distribution $f(\vec{x}, a)$ and gravitational potential $\Phi(\vec{x}, a)$ using a single neural network $\mathcal{N}_\theta : \mathbb{R}^4 \to \mathbb{R}^{1 + 1 + 4}$ operating on the 4D coordinate input $(\vec{x}, a) = (x, y, z, a)$.
+We parameterize the predictive density distribution $f(\vec{x}, a)$ and gravitational potential $\Phi(\vec{x}, a)$ using a coordinate-based neural network $\mathcal{N}_\theta : \mathbb{R}^4 \to \mathbb{R}^{1 + 1 + 4}$ operating on the 4D spacetime coordinate input $(\vec{x}, a) = (x, y, z, a)$.
 
 The backbone employs Fourier feature encoding \cite{Tancik2020} to overcome spectral bias:
 \begin{align}
     \gamma(\vec{x}) &= [\sin(2\pi \mathbf{B}\vec{x}), \cos(2\pi \mathbf{B}\vec{x})], \\
     \mathbf{B} &\sim \mathcal{N}(0, \sigma_F^2),
 \end{align}
-with $m=128$ Fourier frequencies and random scale $\sigma_F = 10.0$, followed by a 2-layer residual MLP (128 units per layer) with SiLU activations. The output is decomposed into:
+with $m=128$ Fourier frequencies and random scale $\sigma_F = 10.0$, followed by a 2-layer residual MLP (128 units per layer) with SiLU activations. Crucially, this pointwise coordinate architecture evaluates density and potential independently at each spatial position, while spatial interactions enter exclusively through the discrete graph Laplacian in the loss function. This decoupling avoids the computational bottlenecks and oversmoothing tendencies of deep message-passing graph neural networks. The network head outputs:
 \begin{enumerate}
     \item $f \in \mathbb{R}$ --- predicted density distribution,
     \item $\Phi \in \mathbb{R}$ --- gravitational potential,
     \item $(\gamma_{\text{NIG}}, \nu, \alpha, \beta) \in \mathbb{R}^4$ --- NIG evidential parameters ($\nu > 0, \alpha > 1, \beta > 0$).
 \end{enumerate}
 
-\subsection{Discrete Graph Laplacian Poisson Prior}
-Since galaxies trace the underlying matter field with a linear bias factor $b$ such that $\delta_g = b\,\delta_m$, the gravitational potential $\Phi$ is related to the observed galaxy density contrast $\delta_g$ via the Poisson equation in comoving coordinates:
+\subsection{Discrete Graph Laplacian Poisson Prior and Identifiability}
+Assuming a linear galaxy bias factor $b$ such that $\delta_g = b\,\delta_m$, the comoving Poisson equation relates the gravitational potential $\Phi$ to the observed galaxy overdensity $\delta_g$:
 \begin{equation}
     \nabla^2 \Phi = \frac{3}{2} \frac{\Omega_m}{b} H_0^2 \delta_g.
 \end{equation}
+It is essential to note that in single-epoch spatial clustering data, the Poisson equation depends strictly on the combined ratio $\Omega_m / b$. Consequently, spatial density observations alone exhibit a fundamental physical degeneracy along this one-dimensional manifold; breaking this degeneracy independently requires either informative priors or dynamical velocity tracers (such as redshift-space distortions).
 
 To evaluate $\nabla^2 \Phi$ on the unstructured point cloud without grid interpolation, we construct a discrete mesh-free spatial second-difference operator inspired by graph neural operators \cite{Li2020} and discrete Laplacian operators on manifolds \cite{Belkin2003}:
 \begin{equation}\label{eq:laplacian}
     (\nabla^2 \Phi)_i \approx \frac{2 d_{\text{dim}}}{k} \sum_{j \in \mathcal{N}(i)} \frac{\Phi_j - \Phi_i}{r_{ij}^2 + \epsilon},
 \end{equation}
-where $d_{\text{dim}} = 3$ is the spatial dimension, $\mathcal{N}(i)$ denotes the $k$ nearest neighbors of node $i$, $r_{ij}$ is the comoving distance, and $\epsilon = 10^{-8}\,h^2\text{Mpc}^{-2}$ prevents division by zero. Here, Eq.~\eqref{eq:laplacian} acts as a normalized discrete spatial finite-difference operator on irregular kNN point clouds \cite{Belkin2003, Li2020}. The neighborhood size $k = 16$ was selected following the theoretical guidance of Belkin and Niyogi~\cite{Belkin2003}, who show that for manifold-adapted graph Laplacians the optimal $k$ scales as $O(N^{2/(2+d)})$; for $N = 3{,}000$ galaxies in $d=3$ dimensions, this yields $k \approx 14$--$18$, and $k=16$ provides computational efficiency at $O(kN)$ edge operations per SVI step.
+where $d_{\text{dim}} = 3$ is the spatial dimension, $\mathcal{N}(i)$ denotes the $k$ nearest neighbors of node $i$, $r_{ij}$ is the comoving distance, and $\epsilon = 10^{-8}\,h^2\text{Mpc}^{-2}$ prevents division by zero. Belkin and Niyogi \cite{Belkin2003} show that for manifold-adapted graph Laplacians the optimal $k$ scales as $O(N^{2/(2+d)})$; for $N = 3{,}000$ galaxies in $d=3$ dimensions, this yields $k \approx 14$--$18$, and $k=16$ provides computational efficiency at $O(kN)$ edge operations per SVI step.
 
 The Poisson residual $\mathcal{R}_P^{(i)} = (\nabla^2 \Phi)_i - \frac{3}{2}\frac{\Omega_m}{b} H_0^2 \delta_{g,i}$ is incorporated into the NumPyro generative model as an observed random variable centered at zero:
 \begin{equation}
@@ -136,7 +137,7 @@ Figure~\ref{fig:elbo} shows the ELBO loss as a function of SVI optimization step
 \end{figure}
 
 \subsection{Posterior Parameter Recovery}
-Figure~\ref{fig:corner} displays the marginalized posterior distributions for $\Omega_m$, $\sigma_8$, and galaxy bias $b$, obtained from 200 posterior predictive samples on the held-out test set (20\%). The model achieves parameter recovery consistent with physical cosmological modeling: $\Omega_m = 0.380 \pm 0.022$ (90\% CI: $[0.343, 0.419]$), $\sigma_8 = 0.678 \pm 0.026$ (90\% CI: $[0.632, 0.719]$), and galaxy bias $b = 2.72 \pm 0.09$ (90\% CI: $[2.58, 2.86]$). The inferred galaxy bias shifts from fiducial $b=2.0$ to $2.72$, which in turn induces a proportional shift in matter density $\Omega_m$ to preserve the invariant Poisson source ratio $\Omega_m / b \approx 0.140$, directly verifying that the discrete Graph Laplacian operator actively constrains the physical field degeneracy. The corner plot displays empirical 2D scatter and confidence ellipses derived from the true learned posterior covariance, capturing the intrinsic parameter correlations without analytical Gaussian approximations.
+Figure~\ref{fig:corner} displays the marginalized posterior distributions for $\Omega_m$, $\sigma_8$, and galaxy bias $b$, obtained from 200 posterior predictive samples on the held-out test set (20\%). The model achieves parameter recovery consistent with physical cosmological modeling: $\Omega_m = 0.380 \pm 0.022$ (90\% CI: $[0.343, 0.419]$), $\sigma_8 = 0.678 \pm 0.026$ (90\% CI: $[0.632, 0.719]$), and galaxy bias $b = 2.72 \pm 0.09$ (90\% CI: $[2.58, 2.86]$). The recovered bias shifts from fiducial $b=2.0$ to $2.72$, accompanied by a corresponding shift in matter density $\Omega_m$ that tracks the characteristic Poisson degenerate trajectory $\Omega_m / b \approx 0.140$. Rather than wandering unconstrained across parameter space, the variational posterior is confined to the physical manifold dictated by the discrete Poisson prior in Eq.~\eqref{eq:laplacian}. The corner plot displays empirical 2D scatter and confidence ellipses derived directly from the learned posterior covariance, capturing parameter correlations without analytical Gaussian approximations.
 
 \begin{figure}[!htbp]
     \includegraphics[width=\columnwidth]{fig_corner.pdf}
@@ -144,10 +145,10 @@ Figure~\ref{fig:corner} displays the marginalized posterior distributions for $\
 \end{figure}
 
 \subsection{Ablation Study}
-To isolate the contribution of the discrete Poisson prior, we compare the full Graph E-PINN model against two ablations: (i) removing the physics constraint entirely (\texttt{--no-physics}), and (ii) replacing the informative Planck-centered priors with wide uniform priors (\texttt{--flat-prior}). The results, summarized in Figure~\ref{fig:ablation}, demonstrate key properties:
+To isolate the contribution of the discrete Poisson prior, we compare the full framework against two ablations: (i) omitting the physics constraint entirely (\texttt{--no-physics}), and (ii) replacing the informative Planck-centered priors with wide uniform priors (\texttt{--flat-prior}). The results, summarized in Figure~\ref{fig:ablation}, highlight two core behaviors:
 \begin{itemize}
-    \item Without the Poisson constraint, the inferred matter density drifts significantly to $\Omega_m = 0.440 \pm 0.021$, pulling away from ground truth ($\Omega_m^{\text{true}} = 0.315$) and exhibiting unconstrained fluctuation amplitude $\sigma_8 = 0.900 \pm 0.036$ and bias $b = 1.76 \pm 0.09$. This empirically proves that the Poisson constraint acts as an indispensable regularizing anchor for cosmological parameter discovery.
-    \item Under uniform flat priors ($\text{Uniform}(0.05, 0.60)$ for $\Omega_m$, $\text{Uniform}(0.30, 1.40)$ for $\sigma_8$, and $\text{Uniform}(1.0, 4.0)$ for $b$), the model yields $\Omega_m = 0.175 \pm 0.021$, $\sigma_8 = 0.554 \pm 0.022$, and $b = 3.13 \pm 0.10$, demonstrating active posterior updates across all dimensions.
+    \item In the absence of the discrete Poisson constraint, the inferred matter density drifts substantially to $\Omega_m = 0.440 \pm 0.021$, departing from the ground truth ($\Omega_m^{\text{true}} = 0.315$) while exhibiting an unconstrained fluctuation amplitude $\sigma_8 = 0.900 \pm 0.036$ and bias $b = 1.76 \pm 0.09$. This divergence confirms that the graph Laplacian prior provides an essential regularizing anchor for cosmological parameter discovery.
+    \item Under wide uniform priors ($\text{Uniform}(0.05, 0.60)$ for $\Omega_m$, $\text{Uniform}(0.30, 1.40)$ for $\sigma_8$, and $\text{Uniform}(1.0, 4.0)$ for $b$), the model yields $\Omega_m = 0.175 \pm 0.021$, $\sigma_8 = 0.554 \pm 0.022$, and $b = 3.13 \pm 0.10$, indicating active posterior exploration across all latent dimensions.
 \end{itemize}
 
 \begin{figure}[!htbp]
@@ -156,13 +157,13 @@ To isolate the contribution of the discrete Poisson prior, we compare the full G
 \end{figure}
 
 \subsection{Model Misspecification and OOD Diagnostics}
-To provide a first proof-of-principle demonstration of detecting model misspecification, we evaluate the framework on a test dataset subjected to synthetic spatial selection corruption ($\delta_{\text{OOD}} = \delta \cdot [1 + 0.35 \sin(x_1/50)] + 0.20 \eta$, simulating non-uniform photometric selection modulation). While a simplified proxy for real-world survey incompleteness, this test evaluates how the physics prior responds to spatial distribution shifts.
+To evaluate sensitivity to model misspecification, we subject the test point cloud to synthetic spatial selection corruption ($\delta_{\text{OOD}} = \delta \cdot [1 + 0.35 \sin(x_1/50)] + 0.20 \eta$, simulating non-uniform photometric selection modulation). While simplified compared to full survey incompleteness masks, this benchmark probes how the physical prior and evidential head react to distribution shifts.
 
 As illustrated in Figure~\ref{fig:ood}:
 \begin{enumerate}
-    \item Without the Poisson prior, the posterior parameter estimate suffers severe drift under OOD selection shifts ($\Omega_m = 0.440 \pm 0.021$), reproducing the no-physics ablation result.
-    \item With the Graph E-PINN Poisson prior, parameter inference remains regularized ($\Omega_m = 0.383 \pm 0.023$), demonstrating that the discrete Laplacian acts as a structural anchor against systematic corruption.
-    \item The evidential NIG head provides single-pass aleatoric/epistemic uncertainty decomposition at each spatial point. However, at the current proof-of-concept scale ($N = 3{,}000$), the global epistemic variance $\text{Var}[\mu]$ did not exhibit a statistically significant increase under this OOD perturbation amplitude (spike ratio $\approx 1.0\times$), suggesting that stronger corruption modes or larger catalogs may be required to trigger measurable epistemic alarms. This is consistent with findings by Akhmetzhanova et al.~\cite{Akhmetzhanova2025}, who observe that evidential diagnostics require sufficient distributional shift relative to model capacity to produce detectable signals.
+    \item Without the Poisson prior, parameter estimates exhibit severe drift under spatial selection corruption ($\Omega_m = 0.440 \pm 0.021$), reproducing the failure mode of the unconstrained baseline.
+    \item With the discrete Poisson prior active, parameter inference remains regularized ($\Omega_m = 0.383 \pm 0.023$), demonstrating parameter-level resilience against systematic spatial modulation.
+    \item The evidential NIG head computes point-wise aleatoric and epistemic uncertainty in a single pass. However, at the current sample scale ($N = 3{,}000$), the global epistemic variance $\text{Var}[\mu]$ does not exhibit a measurable spike under this perturbation amplitude (spike ratio $\approx 1.0\times$). As noted by Akhmetzhanova et al.~\cite{Akhmetzhanova2025}, neural evidential alarms require substantial distributional shifts relative to model capacity to register pronounced global signals; hence, parameter-level regularization constitutes the primary misspecification safeguard verified at this scale.
 \end{enumerate}
 
 \begin{figure}[!htbp]
@@ -170,36 +171,37 @@ As illustrated in Figure~\ref{fig:ood}:
     \caption{\label{fig:ood}Model misspecification diagnostics under synthetic spatial selection corruption. (a) Marginalized $\Omega_m$ posterior drift: without Poisson prior ($\Omega_m = 0.440$, red) vs.\ Graph E-PINN regularized inference ($\Omega_m = 0.383$, blue). Green dashed: ground truth. (b) Boxplot of evidential epistemic uncertainty $\mathrm{Var}[\mu]$ under standard test vs.\ OOD corruption; the distributions overlap at this perturbation scale (see text).}
 \end{figure}
 
-\subsection{Observational Validation: DESI DR1 LRG Catalog}\label{sec:desi_results}
-To validate the Graph E-PINN beyond idealized synthetic mocks, we applied the framework directly to observational clustering catalogs from the Dark Energy Spectroscopic Instrument Data Release 1 (DESI DR1) \cite{DESI2024_DR1, Ross2024}. We analyzed the Luminous Red Galaxy (LRG) sample from the Northern Galactic Cap (NGC), extracted from the official DESI large-scale structure clustering catalog. From the parent catalog of $1{,}476{,}135$ targets across redshift range $z \in [0.4, 1.1]$, we selected a representative sub-sample of $N = 5{,}000$ galaxies with mean spectroscopic redshift $\bar{z} = 0.7460$. Celestial coordinates $(\alpha, \delta, z)$ were projected into three-dimensional comoving Cartesian coordinates $(x, y, z)$ assuming a Planck 2018 fiducial background \cite{Planck2018}. A $k$-NN graph ($k = 16$, $80{,}000$ directed edges) was constructed, and local overdensities $\delta_g$ were determined via metric volume estimation ($\mathrm{std}(\delta_g) = 0.646$, range $[-0.98, 3.52]$).
+\subsection{Observational Pipeline Evaluation on DESI DR1 LRGs}\label{sec:desi_results}
+To assess computational viability on actual survey data, we applied the pipeline directly to observational clustering catalogs from the Dark Energy Spectroscopic Instrument Data Release 1 (DESI DR1) \cite{DESI2024_DR1, Ross2024}. We extracted a sub-sample of $N = 5{,}000$ Luminous Red Galaxies (LRGs) from the Northern Galactic Cap (NGC) clustering catalog ($\bar{z} = 0.7460$, parent catalog of $1{,}476{,}135$ targets across $z \in [0.4, 1.1]$) and constructed comoving 3D coordinates $(x, y, z)$ under a Planck 2018 fiducial background \cite{Planck2018}. A $k$-NN graph ($k = 16$, $80{,}000$ directed edges) was built over the irregular survey footprint, yielding a local overdensity field with $\mathrm{std}(\delta_g) = 0.646$ (range $[-0.98, 3.52]$).
 
-Stochastic Variational Inference was performed for 800 optimization steps on an NVIDIA Tesla T4 GPU, completing in 637.2s ($\sim 0.796$s per step). Marginalized posterior distributions sampled from the variational guide (200 predictive samples on a 20\% test partition) yield:
+Stochastic Variational Inference across 800 optimization steps converged in 637.2s ($\sim 0.796$s per step) on an NVIDIA Tesla T4 GPU. Posterior sampling (200 predictive samples on a 20\% test split) yields:
 \begin{align}
     \Omega_m &= 0.381 \pm 0.022 \quad (90\%\,\text{CI: } [0.344, 0.419]), \\
     \sigma_8 &= 0.660 \pm 0.025 \quad (90\%\,\text{CI: } [0.616, 0.700]), \\
     b &= 2.68 \pm 0.08 \quad (90\%\,\text{CI: } [2.55, 2.82]).
 \end{align}
-The resulting corner plot with 2D confidence contours is displayed in Figure~\ref{fig:corner_desi}.
+The resulting corner plot is shown in Figure~\ref{fig:corner_desi}.
 
 \begin{figure}[!htbp]
     \includegraphics[width=\columnwidth]{fig_corner_desi.pdf}
     \caption{\label{fig:corner_desi}Marginalized posterior distributions for $\Omega_m$, $\sigma_8$, and galaxy bias $b$ from observational DESI DR1 LRG NGC clustering data ($N = 5{,}000$, $\bar{z} = 0.746$) on NVIDIA T4 GPU. Shaded/dotted: 90\% CI bounds.}
 \end{figure}
 
-The observational inference demonstrates three crucial physical properties:
+These estimates deviate noticeably from the official DESI DR1 full-shape + BAO consensus ($\Omega_m = 0.2962 \pm 0.0095$, $\sigma_8 = 0.842 \pm 0.034$) \cite{DESI2024_FullShape}. Rather than reflecting genuine cosmological tension, this discrepancy highlights three fundamental astrophysical and methodological factors inherent in this proof-of-concept pipeline:
 \begin{enumerate}
-    \item \textbf{Invariance of the Poisson Source Ratio:} The recovered parameter ratio $\Omega_m / b = 0.3806 / 2.6812 = 0.1420$ matches the expected theoretical coupling for high-redshift LRGs with remarkable precision. Given $\Omega_{m,0} = 0.315$ \cite{Planck2018} and typical DESI LRG clustering bias $b \approx 2.2$, the fiducial ratio is $\approx 0.1432$ ($< 1\%$ relative difference). Because $\nabla^2 \Phi \propto (\Omega_m / b) \delta_g$, the model accurately identifies the physical degenerate manifold directly from real telescope coordinates.
-    \item \textbf{Physical Galaxy Bias:} The inferred bias $b = 2.68 \pm 0.08$ reflects the massive dark matter halos ($M_{\text{halo}} \sim 10^{13}\,M_\odot$) hosting luminous red galaxies at $z \sim 0.75$, consistent with enhanced clustering bias observed in DESI DR1 full-shape analyses \cite{DESI2024_FullShape}.
-    \item \textbf{Growth Suppression at $z \approx 0.75$:} The measured fluctuation amplitude $\sigma_8 = 0.660 \pm 0.025$ is suppressed relative to the local Universe value ($\sigma_8(z=0) = 0.811$), directly consistent with linear growth factor attenuation $D(z) < 1$ at cosmic lookback times of $\sim 6.6\,\text{Gyr}$.
+    \item \textbf{Sparse Sub-sampling and Shot Noise:} Extracting $5{,}000$ galaxies from a catalog of nearly $1.5$ million dramatically thins the observed cosmic web, altering the characteristic distances of the $k$-NN graph. On small scales, the density contrast estimator $\hat{\rho}$ becomes dominated by Poisson shot noise rather than true matter clustering.
+    \item \textbf{Omission of Survey Geometry Corrections:} Rigorous cosmological parameter extraction requires extensive random catalogs ($50\times$ larger) to calibrate the angular footprint, fiber assignment completeness, and radial selection function $N(z)$ \cite{Ross2024}. The current neural field operates directly on raw coordinates without geometric selection weights.
+    \item \textbf{Normalization of $\sigma_8$:} Formal cosmological constraints define $\sigma_8$ strictly at $z = 0$, whereas our preliminary amplitude prior incorporated a toy growth factor proxy ($D = 0.5$) at $\bar{z} \approx 0.75$, depressing the inferred amplitude.
 \end{enumerate}
+Nevertheless, the ratio $\Omega_m / b = 0.3806 / 2.6812 = 0.1420$ remains tightly constrained, consistent with the fiducial LRG coupling expectation ($\sim 0.1432$ for $\Omega_{m,0} = 0.315$ and $b \approx 2.2$). This confirms that while full survey geometry calibration is indispensable for unbiased precision cosmology, the graph Laplacian prior operates stably and efficiently on real telescope point clouds.
 
 \section{Discussion and Conclusion}
 
-The Graph E-PINN framework addresses key bottlenecks in field-level cosmological inference \cite{deSanti2023, Hahn2022}. By enforcing the Poisson constraint directly on a mesh-free kNN graph via a discrete spatial Laplacian operator \cite{Belkin2003, Li2020}, the model preserves 3D geometric information without lossy grid binning \cite{Alsing2019} or power spectrum compression. Geometric deep learning representations on unstructured point clouds \cite{Bronstein2021} coupled with physics-informed machine learning priors \cite{Karniadakis2021} allow continuous density field modeling. The ablation study confirms that the physics prior provides meaningful regularizing constraint beyond what the data likelihood alone can achieve, and the application to DESI DR1 observations demonstrates end-to-end viability on real cosmological survey data.
+This work introduces a continuous neural field framework with discrete graph-Laplacian priors for field-level cosmological inference. By enforcing the comoving Poisson constraint directly over an unstructured kNN point cloud, the model avoids grid interpolation artifacts while preserving continuous 3D geometric relationships. Crucially, decoupling the coordinate MLP backbone from the discrete differential operator sidesteps the oversmoothing and high memory demands of deep message-passing graph neural networks, enabling fast variational optimization (sub-second SVI updates on commodity GPUs).
 
-The most robust OOD diagnostic observed in this work is the \textit{parameter-level} protection: the Poisson prior prevents $\Omega_m$ drift under systematic corruption, whereas the no-physics baseline is unprotected. In contrast to scale-dependent normalizing flows trained on simulation suites \cite{Akhmetzhanova2025}, our framework provides this protection without pre-trained simulation compression. Scaling to larger catalogs and stronger OOD perturbations will be necessary to fully activate the evidential epistemic alarm mechanism at the global variance level.
+Our ablation experiments establish that the discrete Poisson prior provides an essential physical anchor: omitting the physics constraint causes posterior parameters to wander unconstrained, while its inclusion confines the inference to the physically valid degenerate manifold. Under synthetic spatial selection shifts, the physical prior provides parameter-level protection against systematic corruption. While the evidential head provides point-wise uncertainty estimates, triggering global epistemic variance alarms will require stronger domain shifts or scaled-up point clouds.
 
-\textbf{Limitations.} While the framework was successfully evaluated on both controlled synthetic mocks and real observational data from DESI DR1 ($N = 5{,}000$), several limitations remain for production survey deployment. Full survey analysis across all $1.47$ million DESI LRGs will require scaling beyond 2-layer ResMLPs to message-passing graph neural networks with mini-batch spatial graph partitioning. Additionally, while the discrete graph Laplacian captures the static Poisson relationship, enforcing full dynamical Vlasov-Poisson evolution across cosmic time will require incorporating peculiar velocity observations. Future work will benchmark Graph E-PINN against standard two-point statistics ($P(k)$ and $\xi(r)$) across full non-linear hydrodynamic simulation suites such as CAMELS \cite{VillaescusaNavarro2021}.
+\textbf{Limitations and Outlook.} Several technical developments are required before this proof-of-concept pipeline can be applied for competitive cosmological parameter discovery. Foremost is the incorporation of observational survey geometry: evaluating overdensities against synthetic random catalogs is essential to correct for the survey selection function and fiber assignment masks. Second, scaling to the full $1.47$-million DESI LRG sample will necessitate spatial domain decomposition and mini-batch SVI. Finally, breaking the $\Omega_m/b$ degeneracy within the neural field itself will require integrating dynamical velocity tracers (such as redshift-space distortions) to enforce the full Vlasov-Poisson system. Future work will benchmark this mesh-free framework against standard two-point statistics ($P(k)$ and $\xi(r)$) across hydrodynamic simulation suites such as CAMELS \cite{VillaescusaNavarro2021}.
 
 \begin{acknowledgments}
 This research used data from the Dark Energy Spectroscopic Instrument (DESI). DESI is supported by the U.S. Department of Energy Office of Science. Numerical computations were performed using JAX, NumPyro, Flax, and Astropy.
