@@ -30,7 +30,7 @@ Simulation-Based Inference (SBI) pipelines for extracting cosmological parameter
 
 The Dark Energy Spectroscopic Instrument (DESI) Data Release 1 (DR1) has delivered 18.7 million spectroscopic targets, including over 13.1 million high-confidence galaxy redshifts, enabling three-dimensional cartography of the Cosmic Web at unprecedented scale \cite{DESI2024_DR1}. Primary cosmological observables---the matter density parameter $\Omega_m$ and the amplitude of fluctuations $\sigma_8$---are conventionally extracted from two-point correlation functions or power spectra \cite{DESI2024_FullShape, Hahn2022}. However, spectral compression discards non-Gaussian information encoded in higher-order statistics of the density field, particularly in the mildly non-linear regime ($k \sim 0.1$--$0.5\,h\text{Mpc}^{-1}$).
 
-Modern Simulation-Based Inference (SBI) methods \cite{Cranmer2020, VillaescusaNavarro2021, deSanti2023} promise access to full field-level information by learning implicit likelihoods from forward simulations. Yet recent analyses have exposed a critical vulnerability: when observational data deviate from the training distribution---a scenario termed \textit{model misspecification}---SBI posteriors become unreliable, producing confidently biased estimates \cite{Cannon2022, Lemos2023, Akhmetzhanova2025}. This pathology is especially acute for galaxy catalogs, where fiber assignment incompleteness, selection functions, and photometric systematics introduce distribution shifts not captured by idealized mock catalogs.
+Modern Simulation-Based Inference (SBI) methods \cite{Cranmer2020, VillaescusaNavarro2021, deSanti2023, Alsing2019} promise access to full field-level information by learning implicit likelihoods from forward simulations. Yet recent analyses have exposed a critical vulnerability: when observational data deviate from the training distribution---a scenario termed \textit{model misspecification}---SBI posteriors become unreliable, producing confidently biased estimates \cite{Cannon2022, Lemos2023, Akhmetzhanova2025}. This pathology is especially acute for galaxy catalogs, where fiber assignment incompleteness, selection functions, and photometric systematics introduce distribution shifts not captured by idealized mock catalogs.
 
 Physics-Informed Neural Networks (PINNs) \cite{Raissi2019, Karniadakis2021} offer a complementary paradigm by embedding governing differential equations into the model architecture. Recent work has demonstrated that physics-informed regularization effectively filters measurement uncertainty and achieves robust parameter discovery under severe noise conditions \cite{Esteves2026_NLSE}. However, standard PINNs treat PDE residuals as arbitrary penalty hyperparameters, lacking principled uncertainty propagation. Bayesian extensions (B-PINNs) \cite{Yang2021} address this gap via Hamiltonian Monte Carlo, but at prohibitive computational cost for large-scale point clouds.
 
@@ -225,7 +225,7 @@ K.~Cranmer, J.~Brehmer, and G.~Louppe, \textit{The frontier of simulation-based 
 P.~Cannon et al., \textit{Investigating the Impact of Model Misspecification in Neural Simulation-Based Inference}, arXiv:2209.01845 (2022).
 
 \bibitem{Lemos2023}
-P.~Lemos et al., \textit{Robust simulation-based inference in the presence of model misspecification}, arXiv:2310.03824 (2023).
+P.~Lemos et al., \textit{Robust simulation-based inference in cosmology with Bayesian neural networks}, Mach. Learn.: Sci. Technol. \textbf{4}, 015001 (2023).
 
 \bibitem{Akhmetzhanova2025}
 A.~Akhmetzhanova, C.~Cuesta-Lazaro, and S.~Mishra-Sharma, \textit{Detecting Model Misspecification in Cosmology with Scale-Dependent Normalizing Flows}, arXiv:2508.05744 (2025).
@@ -249,7 +249,7 @@ M.~Belkin and P.~Niyogi, \textit{Laplacian Eigenmaps for Dimensionality Reductio
 A.~Amini et al., \textit{Deep Evidential Regression}, Adv. Neural Inf. Process. Syst. \textbf{33}, 14927 (2020).
 
 \bibitem{Ross2024}
-A.~J.~Ross et al., \textit{The Construction of Large-Scale Structure Catalogs for the DESI DR1}, arXiv:2503.14746 (2025).
+A.~J.~Ross et al., \textit{The Construction of Large-scale Structure Catalogs for the Dark Energy Spectroscopic Instrument}, arXiv:2405.16593 (2024).
 
 \bibitem{Planck2018}
 Planck Collaboration, \textit{Planck 2018 results. VI. Cosmological parameters}, Astron. Astrophys. \textbf{641}, A6 (2020).
@@ -273,10 +273,10 @@ G.~E.~Karniadakis et al., \textit{Physics-informed machine learning}, Nat. Rev. 
 J.~Alsing, T.~Charnock, S.~Feeney, and B.~Wandelt, \textit{Fast likelihood-free cosmology with neural density estimators and active learning}, Mon. Not. R. Astron. Soc. \textbf{488}, 4440 (2019).
 
 \bibitem{deSanti2023}
-N.~S.~M.~de~Santi et al., \textit{Field-level Neural Network Emulator for Cosmological N-body Simulations}, Astrophys. J. \textbf{952}, 69 (2023).
+N.~S.~M.~de~Santi et al., \textit{Robust field-level likelihood-free inference with galaxies}, Astrophys. J. \textbf{952}, 69 (2023).
 
 \bibitem{Hahn2022}
-C.~Hahn et al., \textit{DESI Mock Challenge: BOSS and eBOSS Full-Shape Galaxy Power Spectra}, arXiv:2208.04131 (2022).
+C.~Hahn et al., \textit{SimBIG: Field-level Simulation-Based Inference of Galaxy Clustering}, Phys. Rev. D \textbf{109}, 043534 (2024).
 
 \end{thebibliography}
 
