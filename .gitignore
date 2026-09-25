@@ -22,6 +22,9 @@ share/python-wheels/
 *.egg
 MANIFEST
 
+# Temporary transfer zips
+cosmos_desi_artifacts.zip
+
 # Jupyter Notebook
 .ipynb_checkpoints
 
@@ -35,7 +38,6 @@ env.bak/
 venv.bak/
 
 # LaTeX
-*.tex
 *.aux
 *.bbl
 *.blg
@@ -57,7 +59,11 @@ venv.bak/
 *.synctex.gz
 *.fls
 *.fdb_latexmk
+*.nav
+*.snm
+*.vrb
 *.pdf
+!fig_*.pdf
 *Notes.bib
 
 # OS generated files

@@ -1,0 +1,517 @@
+"""
+kaggle_script.py - Pipeline Graph E-PINN completo em GPU (Kaggle T4/P100)
+Roda:
+ 1. Modelo Principal (10.000 galáxias, 2.000 steps SVI)
+ 2. Ablação sem física (--no-physics)
+ 3. Ablação com prior uniforme (--flat-prior)
+ 4. Teste de Validação / Coverage (5 realizações mock)
+ 5. Geração de figuras em PDF
+"""
+
+import os
+import sys
+
+# Auto-install dependencies on Kaggle GPU
+os.system("pip install numpyro flax corner scipy --quiet")
+
+import json
+import time
+import argparse
+import numpy as np
+
+import jax
+import jax.core
+try:
+    import jax.extend.core as _jec
+    jax.core.get_opaque_trace_state = _jec.get_opaque_trace_state
+    for _attr in dir(_jec):
+        if not _attr.startswith("__"):
+            try:
+                setattr(jax.core, _attr, getattr(_jec, _attr))
+            except Exception:
+                pass
+except Exception:
+    pass
+
+import jax.numpy as jnp
+from functools import partial
+from typing import Tuple, Callable, Optional, Dict, Any
+
+from scipy.spatial import cKDTree
+from scipy.stats import norm
+
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+from matplotlib import rcParams
+
+import flax.linen as nn
+import numpyro
+import numpyro.distributions as dist
+from numpyro.infer import SVI, Trace_ELBO, autoguide
+from numpyro.handlers import seed, trace, condition
+from numpyro.contrib.module import flax_module
+
+print("=" * 60)
+print("  Graph E-PINN — Execucao em GPU Kaggle")
+print(f"  JAX Version: {jax.__version__}")
+print(f"  JAX Devices: {jax.devices()}")
+print("=" * 60)
+
+# Configure Matplotlib publication style
+rcParams.update({
+    "font.family": "serif",
+    "font.size": 10,
+    "axes.labelsize": 12,
+    "axes.titlesize": 12,
+    "xtick.labelsize": 9,
+    "ytick.labelsize": 9,
+    "legend.fontsize": 9,
+    "figure.dpi": 300,
+    "savefig.dpi": 300,
+    "savefig.bbox": "tight",
+})
+
+# ==========================================
+# 1. DATA LOADER & SYNTHETIC MOCK GENERATION
+# ==========================================
+
+def generate_synthetic_catalog(
+    n_galaxies: int = 10000,
+    box_size: float = 500.0,
+    seed: int = 42,
+    omega_m_true: float = 0.315,
+    sigma8_true: float = 0.811,
+    galaxy_bias_true: float = 2.0,
+) -> Dict[str, Any]:
+    rng = np.random.RandomState(seed)
+    pos = rng.uniform(0, box_size, size=(n_galaxies, 3))
+    x, y, z = pos[:, 0], pos[:, 1], pos[:, 2]
+    tau = rng.uniform(0.1, 0.9, size=n_galaxies)
+
+    # Gaussian Random Field density contrast
+    k_grid = np.fft.fftfreq(32, d=box_size / 32)
+    kx, ky, kz = np.meshgrid(k_grid, k_grid, k_grid, indexing="ij")
+    k_sq = kx**2 + ky**2 + kz**2
+    k_sq[0, 0, 0] = 1.0
+
+    D_growth = 0.5
+    target_sigma_m = sigma8_true * D_growth
+    pk = target_sigma_m**2 * (k_sq**(-1.5))
+    pk[0, 0, 0] = 0.0
+
+    random_phase = rng.normal(0, 1, size=(32, 32, 32)) + 1j * rng.normal(0, 1, size=(32, 32, 32))
+    field_k = np.sqrt(pk) * random_phase
+    field_3d = np.real(np.fft.ifftn(field_k))
+
+    if np.std(field_3d) > 0:
+        field_3d = (field_3d - np.mean(field_3d)) / np.std(field_3d) * target_sigma_m
+
+    ix = np.clip((x / box_size * 32).astype(int), 0, 31)
+    iy = np.clip((y / box_size * 32).astype(int), 0, 31)
+    iz = np.clip((z / box_size * 32).astype(int), 0, 31)
+    delta_m_nodes = field_3d[ix, iy, iz]
+
+    noise = rng.normal(0, 0.05, size=n_galaxies)
+    delta_g_nodes = galaxy_bias_true * delta_m_nodes + noise
+
+    return {
+        "x": x, "y": y, "z": z, "tau": tau,
+        "delta": delta_g_nodes,
+        "delta_m": delta_m_nodes,
+        "box_size": box_size,
+    }
+
+
+def estimate_knn_density(
+    pos: np.ndarray, k: int = 16
+) -> Tuple[np.ndarray, np.ndarray]:
+    tree = cKDTree(pos)
+    distances, _ = tree.query(pos, k=k + 1)
+    r_k = distances[:, -1]
+    r_k = np.maximum(r_k, 1e-5)
+    vol = (4.0 / 3.0) * np.pi * (r_k**3)
+    rho = k / vol
+    mean_rho = np.mean(rho)
+    delta = (rho / mean_rho) - 1.0
+    delta_transformed = np.log1p(np.maximum(delta, -0.99))
+    return delta, delta_transformed
+
+
+def build_knn_graph(
+    pos: np.ndarray, k: int = 16
+) -> Dict[str, Any]:
+    N = pos.shape[0]
+    tree = cKDTree(pos)
+    distances, indices = tree.query(pos, k=k + 1)
+    senders = np.repeat(np.arange(N), k)
+    receivers = indices[:, 1:].flatten()
+    edge_dist_sq = (distances[:, 1:] ** 2).flatten()
+    return {
+        "senders": senders,
+        "receivers": receivers,
+        "edge_dist_sq": edge_dist_sq,
+        "k": k,
+        "n_nodes": N,
+    }
+
+# ==========================================
+# 2. NEURAL NETWORK & GRAPH LAPLACIAN
+# ==========================================
+
+class FourierFeatures(nn.Module):
+    num_features: int = 64
+    sigma: float = 10.0
+
+    @nn.compact
+    def __call__(self, x: jnp.ndarray) -> jnp.ndarray:
+        B = self.param(
+            "frequency_matrix",
+            nn.initializers.normal(stddev=self.sigma),
+            (x.shape[-1], self.num_features),
+        )
+        x_proj = 2.0 * jnp.pi * x @ B
+        return jnp.concatenate([jnp.sin(x_proj), jnp.cos(x_proj)], axis=-1)
+
+
+class PhaseSpaceNet(nn.Module):
+    hidden_dims: Tuple[int, ...] = (128, 128)
+    num_fourier: int = 64
+    fourier_sigma: float = 10.0
+
+    @nn.compact
+    def __call__(self, x_tau: jnp.ndarray) -> Tuple[jnp.ndarray, jnp.ndarray, Tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray]]:
+        h = FourierFeatures(num_features=self.num_fourier, sigma=self.fourier_sigma)(x_tau)
+        for dim in self.hidden_dims:
+            h = nn.Dense(features=dim)(h)
+            h = nn.silu(h)
+
+        f_pred = nn.Dense(features=1, name="f_head")(h)
+        phi_pred = nn.Dense(features=1, name="phi_head")(h)
+
+        gamma = nn.Dense(features=1, name="gamma_head")(h)
+        nu = nn.softplus(nn.Dense(features=1, name="nu_head")(h)) + 1e-6
+        alpha = nn.softplus(nn.Dense(features=1, name="alpha_head")(h)) + 1.01
+        beta = nn.softplus(nn.Dense(features=1, name="beta_head")(h)) + 1e-6
+
+        return f_pred, phi_pred, (gamma, nu, alpha, beta)
+
+
+def create_model(
+    rng_key: jnp.ndarray,
+    hidden_dims: Tuple[int, ...] = (128, 128),
+    num_fourier: int = 64,
+) -> Tuple[PhaseSpaceNet, Dict]:
+    net = PhaseSpaceNet(hidden_dims=hidden_dims, num_fourier=num_fourier)
+    dummy_input = jnp.zeros((1, 4))
+    params = net.init(rng_key, dummy_input)
+    return net, params
+
+
+def graph_laplacian_phi(
+    phi: jnp.ndarray,
+    senders: jnp.ndarray,
+    receivers: jnp.ndarray,
+    edge_dist_sq: jnp.ndarray,
+    n_nodes: int,
+    k: int = 16,
+    eps: float = 1e-5,
+) -> jnp.ndarray:
+    phi_i = phi[senders].squeeze()
+    phi_j = phi[receivers].squeeze()
+    diff = phi_j - phi_i
+    weights = 2.0 * 3.0 / (edge_dist_sq + eps)
+    weighted_diff = diff * weights
+    lap = jax.ops.segment_sum(weighted_diff, senders, num_segments=n_nodes) / k
+    return lap
+
+# ==========================================
+# 3. NUMPYRO BAYESIAN SVI INFERENCE
+# ==========================================
+
+def bayesian_epinn_model(
+    x_batch: jnp.ndarray,
+    y_obs: jnp.ndarray,
+    delta_obs: Optional[jnp.ndarray] = None,
+    graph_data: Optional[Dict[str, Any]] = None,
+    use_physics: bool = True,
+    use_flat_prior: bool = False,
+    hidden_dims: Tuple[int, ...] = (128, 128),
+    num_fourier: int = 64,
+    fourier_sigma: float = 10.0,
+    omega_m_prior_mean: float = 0.315,
+    omega_m_prior_std: float = 0.05,
+    sigma8_prior_mean: float = 0.811,
+    sigma8_prior_std: float = 0.10,
+    galaxy_bias_prior_mean: float = 2.0,
+    galaxy_bias_prior_std: float = 0.30,
+    H0: float = 100.0,
+):
+    N = x_batch.shape[0]
+    H_conf = H0 / 299792.458
+
+    if use_flat_prior:
+        omega_m = numpyro.sample("Omega_m", dist.Uniform(0.05, 0.60))
+        sigma_8 = numpyro.sample("sigma_8", dist.Uniform(0.30, 1.40))
+        galaxy_bias = numpyro.sample("galaxy_bias", dist.Uniform(1.00, 4.00))
+    else:
+        omega_m = numpyro.sample(
+            "Omega_m",
+            dist.TruncatedNormal(loc=omega_m_prior_mean, scale=omega_m_prior_std, low=0.05, high=0.60),
+        )
+        sigma_8 = numpyro.sample(
+            "sigma_8",
+            dist.TruncatedNormal(loc=sigma8_prior_mean, scale=sigma8_prior_std, low=0.3, high=1.4),
+        )
+        galaxy_bias = numpyro.sample(
+            "galaxy_bias",
+            dist.TruncatedNormal(loc=galaxy_bias_prior_mean, scale=galaxy_bias_prior_std, low=1.0, high=4.0),
+        )
+
+    net = flax_module(
+        "epinn",
+        PhaseSpaceNet(hidden_dims=hidden_dims, num_fourier=num_fourier, fourier_sigma=fourier_sigma),
+        input_shape=(4,),
+    )
+
+    f_pred, phi_pred, evid_params = jax.vmap(net)(x_batch)
+    gamma, nu, alpha, beta = evid_params
+
+    alpha_safe = jnp.clip(alpha, min=1.01)
+    nu_safe = jnp.clip(nu, min=0.01)
+    beta_safe = jnp.clip(beta, min=0.01)
+
+    aleatoric_var = beta_safe / (alpha_safe - 1.0)
+    epistemic_var = beta_safe / (nu_safe * (alpha_safe - 1.0))
+
+    numpyro.deterministic("f_pred", f_pred.squeeze())
+    numpyro.deterministic("phi_pred", phi_pred.squeeze())
+    numpyro.deterministic("aleatoric_var", aleatoric_var.squeeze())
+    numpyro.deterministic("epistemic_var", epistemic_var.squeeze())
+
+    df = 2.0 * alpha_safe.squeeze()
+    loc = gamma.squeeze()
+    scale_t = jnp.sqrt(beta_safe.squeeze() * (1.0 + nu_safe.squeeze()) / (nu_safe.squeeze() * alpha_safe.squeeze()) + 1e-6)
+
+    with numpyro.plate("data", N):
+        numpyro.sample("obs", dist.StudentT(df=df, loc=loc, scale=scale_t), obs=y_obs)
+
+    if use_physics and delta_obs is not None and graph_data is not None and "senders" in graph_data:
+        sigma_physics = numpyro.sample("sigma_physics", dist.HalfCauchy(scale=1.0))
+        poisson_source = 1.5 * (omega_m / galaxy_bias) * (H_conf**2) * delta_obs
+        lap_phi = graph_laplacian_phi(
+            phi_pred, graph_data["senders"], graph_data["receivers"],
+            graph_data["edge_dist_sq"], n_nodes=N, k=int(graph_data.get("k", 16))
+        )
+        physics_residual = lap_phi - poisson_source
+        numpyro.factor("poisson_physics", -0.5 * jnp.sum(physics_residual**2) / (sigma_physics**2 + 1e-6))
+
+    if delta_obs is not None:
+        D_growth = 0.5
+        expected_sigma_g = galaxy_bias * sigma_8 * D_growth
+        observed_sigma_g = jnp.std(delta_obs)
+        numpyro.sample("sigma8_amplitude", dist.Normal(expected_sigma_g, 0.05), obs=observed_sigma_g)
+
+
+def train_svi_experiment(
+    n_galaxies: int = 10000,
+    num_steps: int = 2000,
+    use_physics: bool = True,
+    use_flat_prior: bool = False,
+    seed: int = 42,
+) -> Dict[str, Any]:
+    print(f"\n[RUN] n_galaxies={n_galaxies}, steps={num_steps}, physics={use_physics}, flat_prior={use_flat_prior}, seed={seed}")
+    start_t = time.time()
+
+    synth = generate_synthetic_catalog(n_galaxies=n_galaxies, seed=seed)
+    pos = np.column_stack([synth["x"], synth["y"], synth["z"]])
+
+    delta_raw, delta_log = estimate_knn_density(pos, k=16)
+    graph_raw = build_knn_graph(pos, k=16)
+
+    x_full = np.column_stack([synth["x"], synth["y"], synth["z"], synth["tau"]])
+    x_mean, x_std = x_full.mean(axis=0), x_full.std(axis=0) + 1e-6
+    x_norm = (x_full - x_mean) / x_std
+
+    N = n_galaxies
+    rng = np.random.RandomState(seed)
+    perm = rng.permutation(N)
+    n_train = int(0.8 * N)
+    train_idx, test_idx = perm[:n_train], perm[n_train:]
+
+    graph_data = {
+        "senders": jnp.array(graph_raw["senders"]),
+        "receivers": jnp.array(graph_raw["receivers"]),
+        "edge_dist_sq": jnp.array(graph_raw["edge_dist_sq"]),
+        "k": graph_raw["k"],
+    }
+
+    model_args = {
+        "x_batch": jnp.array(x_norm[train_idx]),
+        "y_obs": jnp.array(delta_log[train_idx]),
+        "delta_obs": jnp.array(delta_raw[train_idx]),
+        "graph_data": graph_data,
+        "use_physics": use_physics,
+        "use_flat_prior": use_flat_prior,
+    }
+
+    guide = autoguide.AutoNormal(bayesian_epinn_model)
+    optimizer = numpyro.optim.Adam(step_size=1e-3)
+    svi = SVI(bayesian_epinn_model, guide, optimizer, loss=Trace_ELBO())
+
+    rng_key = jax.random.PRNGKey(seed)
+    rng_key, init_key = jax.random.split(rng_key)
+    svi_state = svi.init(init_key, **model_args)
+
+    losses = []
+    print("  Training SVI...")
+    for step in range(1, num_steps + 1):
+        rng_key, step_key = jax.random.split(rng_key)
+        svi_state, loss = svi.update(svi_state, **model_args)
+        losses.append(float(loss))
+        if step % 500 == 0 or step == 1:
+            print(f"    Step {step:4d}/{num_steps} | Loss: {loss:.4f}")
+
+    # Draw posterior samples
+    params_svi = svi.get_params(svi_state)
+    predictive = numpyro.infer.Predictive(guide, params=params_svi, num_samples=200)
+    rng_key, sample_key = jax.random.split(rng_key)
+
+    test_args = model_args.copy()
+    test_args["x_batch"] = jnp.array(x_norm[test_idx])
+    test_args["y_obs"] = jnp.array(delta_log[test_idx])
+    test_args["delta_obs"] = jnp.array(delta_raw[test_idx])
+
+    samples = predictive(sample_key, **test_args)
+
+    summary = {}
+    for pkey in ["Omega_m", "sigma_8", "galaxy_bias"]:
+        if pkey in samples:
+            vals = np.array(samples[pkey])
+            summary[pkey] = {
+                "mean": float(np.mean(vals)),
+                "std": float(np.std(vals)),
+                "q05": float(np.percentile(vals, 5)),
+                "q50": float(np.percentile(vals, 50)),
+                "q95": float(np.percentile(vals, 95)),
+            }
+            print(f"  -> {pkey}: {summary[pkey]['mean']:.4f} +/- {summary[pkey]['std']:.4f} (90% CI: [{summary[pkey]['q05']:.4f}, {summary[pkey]['q95']:.4f}])")
+
+    elapsed = time.time() - start_t
+    print(f"  Done in {elapsed:.1f}s")
+
+    return {
+        "n_galaxies": n_galaxies,
+        "steps": num_steps,
+        "time_s": round(elapsed, 1),
+        "summary": summary,
+        "losses": losses,
+    }
+
+# ==========================================
+# 4. MAIN EXECUTION (GPU BATCH EXPERIMENTS)
+# ==========================================
+
+def main():
+    print("\n--- Starting GPU Batch Experiments ---")
+
+    # 1. Full Model (10k galaxies, 2000 steps)
+    res_full = train_svi_experiment(n_galaxies=10000, num_steps=2000, use_physics=True, use_flat_prior=False, seed=42)
+    with open("results_synthetic.json", "w") as f:
+        json.dump(res_full["summary"], f, indent=2)
+    with open("losses_synthetic.json", "w") as f:
+        json.dump(res_full["losses"], f)
+
+    # 2. Ablation: No Physics
+    res_no_phys = train_svi_experiment(n_galaxies=10000, num_steps=2000, use_physics=False, use_flat_prior=False, seed=42)
+    with open("results_synthetic_no_physics.json", "w") as f:
+        json.dump(res_no_phys["summary"], f, indent=2)
+
+    # 3. Ablation: Flat Prior
+    res_flat = train_svi_experiment(n_galaxies=10000, num_steps=2000, use_physics=True, use_flat_prior=True, seed=42)
+    with open("results_synthetic_flat_prior.json", "w") as f:
+        json.dump(res_flat["summary"], f, indent=2)
+
+    # 4. Mock Coverage Test (5 realizations)
+    print("\n--- Running Mock Coverage Test (5 realizations x 10,000 galaxies) ---")
+    mock_results = []
+    seeds = [100, 107, 114, 121, 128]
+    om_true, s8_true = 0.315, 0.811
+
+    for s in seeds:
+        res = train_svi_experiment(n_galaxies=10000, num_steps=2000, use_physics=True, use_flat_prior=False, seed=s)
+        om_summ = res["summary"].get("Omega_m", {})
+        s8_summ = res["summary"].get("sigma_8", {})
+
+        om_cov = (om_summ.get("q05", 0) <= om_true <= om_summ.get("q95", 0))
+        s8_cov = (s8_summ.get("q05", 0) <= s8_true <= s8_summ.get("q95", 0))
+
+        mock_results.append({
+            "seed": s,
+            "Omega_m": om_summ,
+            "sigma_8": s8_summ,
+            "om_covered": om_cov,
+            "s8_covered": s8_cov,
+        })
+
+    with open("mock_validation_results.json", "w") as f:
+        json.dump(mock_results, f, indent=2)
+
+    # 5. Generate Figures
+    print("\n--- Generating Publication Figures ---")
+
+    # Fig 1: ELBO
+    fig, ax = plt.subplots(figsize=(4.5, 3.0))
+    steps_arr = np.arange(1, len(res_full["losses"]) + 1)
+    ax.plot(steps_arr, res_full["losses"], color="#2563EB", alpha=0.5, label="Raw ELBO")
+    if len(res_full["losses"]) > 20:
+        w = 50
+        smoothed = np.convolve(res_full["losses"], np.ones(w) / w, mode="valid")
+        ax.plot(steps_arr[w - 1:], smoothed, color="#DC2626", linewidth=1.5, label=f"Smoothed (window={w})")
+    ax.set_xlabel("SVI Step")
+    ax.set_ylabel("ELBO Loss")
+    ax.set_title("SVI Training Convergence (10,000 Galaxies)")
+    ax.legend(loc="upper right")
+    ax.grid(True, alpha=0.3)
+    fig.tight_layout()
+    fig.savefig("fig_elbo.pdf")
+    plt.close(fig)
+    print("  Saved: fig_elbo.pdf")
+
+    # Fig 2: Ablation Bar Chart
+    configs = [
+        (res_full["summary"], "Full Model", "#2563EB"),
+        (res_no_phys["summary"], "No Poisson", "#F59E0B"),
+        (res_flat["summary"], "Flat Prior", "#10B981"),
+    ]
+    fig, axes = plt.subplots(1, 2, figsize=(8, 3.5))
+
+    for idx, (pkey, plabel, truth) in enumerate([("Omega_m", r"$\Omega_m$", 0.315), ("sigma_8", r"$\sigma_8$", 0.811)]):
+        ax = axes[idx]
+        means = [c[0].get(pkey, {}).get("mean", 0) for c in configs]
+        stds = [c[0].get(pkey, {}).get("std", 0) for c in configs]
+        labels = [c[1] for c in configs]
+        colors = [c[2] for c in configs]
+
+        x = np.arange(len(labels))
+        ax.bar(x, means, yerr=stds, capsize=5, color=colors, alpha=0.8, width=0.45)
+        ax.axhline(truth, color="#DC2626", linestyle="--", linewidth=1.2, label=f"Ground Truth = {truth}")
+        ax.set_xticks(x)
+        ax.set_xticklabels(labels)
+        ax.set_ylabel(plabel)
+        ax.set_title(f"Ablation Impact: {plabel}")
+        ax.legend(fontsize=8, loc="upper right")
+        ax.grid(axis="y", alpha=0.3)
+
+    fig.tight_layout()
+    fig.savefig("fig_ablation.pdf")
+    plt.close(fig)
+    print("  Saved: fig_ablation.pdf")
+
+    print("\n==========================================")
+    print("  ALL KAGGLE GPU EXPERIMENTS COMPLETED SUCCESSFULLY!")
+    print("==========================================")
+
+
+if __name__ == "__main__":
+    main()

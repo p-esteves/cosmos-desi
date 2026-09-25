@@ -1,44 +1,88 @@
-# Cosmos DESI Emulator
+# Graph E-PINN Cosmological Emulator for DESI DR1
 
-**Notice:** This project is the result of academic research currently in the experimental and paper-writing phase. The methodology, network architecture, and inference pipelines are in continuous development. As of now, the work does not present definitive conclusions or published final results.
+Cosmological emulator based on **Evidential Graph Physics-Informed Neural Networks (Graph E-PINN)** for field-level parameter extraction ($\Omega_m, \sigma_8, b$) directly from three-dimensional galaxy catalogs of the Dark Energy Spectroscopic Instrument (DESI Data Release 1).
 
-Cosmological emulator based on Evidential Graph Physics-Informed Neural Networks (Graph E-PINN) for DESI DR1 data analysis.
+---
 
 ## Premise and Methodology
 
-The main premise of this study is to investigate the capability of Physics-Informed Neural Networks (PINNs) in performing inference of underlying cosmological parameters — focusing on matter density ($\Omega_m$) and the amplitude of fluctuations ($\sigma_8$) — directly from the spatial distribution of galaxies. The central objective is to develop an analytical and computationally efficient alternative to traditional N-body simulations.
+Traditional cosmological inference relies on compressing galaxy catalogs into summary statistics (such as the 2-point correlation function or power spectrum $P(k)$), which discards non-Gaussian information in non-linear regimes. Modern Simulation-Based Inference (SBI) bypasses compression but suffers from severe vulnerability to model misspecification when confronted with out-of-distribution (OOD) observational systematics.
 
-From a methodological standpoint, the pipeline integrates:
-1. **Spatial Graphs (kNN):** Structuring the galaxy catalog into a k-Nearest Neighbors graph in comoving space, allowing for a *mesh-free* modeling free from traditional grid resolutions.
-2. **Physics as a Probabilistic Prior:** The dynamics of collisionless phase space is governed by the Vlasov-Poisson system of equations. This physical behavior is not imposed as an isolated loss function penalty, but rather as a constraint in a Bayesian model.
-3. **Variational Inference and Uncertainty (SVI):** Network training occurs within the NumPyro framework via Stochastic Variational Inference (SVI). Cosmological variables are modeled as latent variables. This Bayesian formulation combined with Normal-Inverse-Gamma distributions (Evidential Regression) allows for a strict decomposition between aleatoric uncertainty (intrinsic observational noise) and epistemic uncertainty (degree of model uncertainty).
+The **Graph E-PINN** pipeline addresses these challenges via:
 
-## Data Origin and Structure
+1. **Mesh-Free Graph Topology ($k$NN):** Structures galaxy spatial distribution into a continuous $k$-nearest neighbor graph ($k=16$) in comoving coordinates $(x, y, z, \tau)$, avoiding lossy grid interpolations or voxelization.
+2. **Log-Normal Density Transformation:** Stabilizes the dynamic range between cosmic voids and dense halos via $\delta' = \ln(1 + \delta)$.
+3. **Discrete Graph Laplacian Poisson Prior:** Computes spatial second derivatives $\nabla^2 \Phi$ directly on the mesh-free graph topology:
+   $$\nabla^2 \Phi_i \approx \frac{2 d_{\text{dim}}}{k} \sum_{j \in \mathcal{N}(i)} \frac{\Phi_j - \Phi_i}{\|x_j - x_i\|^2}$$
+   and enforces the Poisson equation ($\nabla^2 \Phi = \frac{3}{2}\Omega_m H^2 \delta$) as a probabilistic factor prior within NumPyro Stochastic Variational Inference (SVI).
+4. **Evidential Uncertainty Decomposition (NIG Head):** Employs a Normal-Inverse-Gamma output head to compute closed-form aleatoric ($\mathbb{E}[\sigma^2] = \frac{\beta}{\alpha-1}$) and epistemic ($\text{Var}[\mu] = \frac{\beta}{\nu(\alpha-1)}$) uncertainties in a single forward pass, providing intrinsic OOD diagnostics.
+5. **Latent Galaxy Bias Integration:** Models galaxy bias $b$ as an explicit Bayesian latent variable ($b \sim \text{TruncatedNormal}(2.0, 0.3)$) to properly constrain $\sigma_8$ via $\text{Var}(\delta_g) \approx (b \, \sigma_8 \, D(z))^2$.
 
-The data used in this project comes from the Large Scale Structure (LSS) catalogs of the Dark Energy Spectroscopic Instrument (DESI) — Data Release 1 (DR1).
+---
 
-The emulator's pipeline natively manages the downloading and structural processing of the original files. The catalogs provide the astronomical coordinates of the mapped sources, fundamentally: Right Ascension (RA), Declination (DEC), and spectroscopic Redshift ($z$), along with their respective operational weights for completeness and systematics. The code has pre-configured support for ingesting and validating the main cosmological tracers surveyed by DESI, including Luminous Red Galaxies (LRG), Quasars (QSO), Emission Line Galaxies (ELG), and data from the Bright Galaxy Survey (BGS).
+## Repository Structure
 
-## Dependencies and Installation
+* `model_physics.py`: Neural network architecture (`CosmologyNet` / `PhaseSpaceNet`) with Fourier features, residual backbone, evidential NIG head, and mesh-free Graph Laplacian operator (`graph_laplacian_phi`).
+* `svi_inference.py`: NumPyro generative model (`bayesian_epinn_model`), SVI optimization loop with Flax modules, and posterior sampling utilities.
+* `data_loader.py`: Ingestion of DESI DR1 LSS catalogs (FITS), astropy comoving coordinate transformations, kNN graph construction with squared edge distances, log-normal density estimation, and mock catalog generation with ground truth.
+* `main.py`: Command-line entrypoint managing data loading, 80/20 train/test split, SVI optimization, and posterior parameter extraction.
+* `validate_mock.py`: Autonomous Bayesian coverage test script evaluating 90% credible intervals against known synthetic ground truth parameters ($\Omega_m^{\text{true}}, \sigma_8^{\text{true}}, b^{\text{true}}$).
+* `main.tex` / `main.pdf`: Complete RevTeX 4-2 academic manuscript aligned with the code implementation and compiled with full citations.
 
-It is recommended to set up an isolated virtual environment for installing dependencies:
+---
+
+## Installation & Setup
+
+Set up a Python environment (Python 3.10+):
 
 ```bash
 pip install -r requirements.txt
 ```
 
-**Note:** For performance optimization, you need to install a JAX version with CUDA support compatible with your system. Consult the official JAX documentation for proper instructions for your execution environment.
+For GPU acceleration, install a compatible JAX version with CUDA support per official JAX guidelines.
 
-## Execution
+---
 
-The pipeline is orchestrated by the `main.py` script, which manages everything from data preparation and reading to model initialization and the iterative SVI process.
+## Usage
 
-For structural validation of the code using a local simplified synthetic catalog:
+### 1. Training & Inference on Synthetic Mock
+
 ```bash
 python main.py --synthetic --n-galaxies 2000 --steps 1000
 ```
 
-For inference using the LRG (Luminous Red Galaxies) catalog from the NGC region of DESI DR1:
+### 2. Training & Inference on DESI DR1 Catalog
+
+For Luminous Red Galaxies (LRG) from the North Galactic Cap (NGC):
+
 ```bash
 python main.py --tracer LRG_NGC --max-rows 50000 --steps 2000
+```
+
+### 3. Bayesian Coverage Test (Ground Truth Validation)
+
+To run autonomous validation of posterior coverage across multiple mock realizations:
+
+```bash
+python validate_mock.py --n-realizations 5 --n-galaxies 2000 --steps 1000
+```
+
+### 4. Compiling the LaTeX Manuscript
+
+```bash
+pdflatex -interaction=nonstopmode main.tex
+pdflatex -interaction=nonstopmode main.tex
+```
+
+---
+
+## Citation & Reference
+
+```bibtex
+@article{esteves2026graph_epinn,
+  title={Bayesian Spatial Modeling of Galaxy Density Fields via Evidential Graph Networks and Discrete Poisson Priors},
+  author={Esteves, Pietro de Oliveira},
+  journal={Department of Statistics and Applied Mathematics, Federal University of Cear\'a},
+  year={2026}
+}
 ```
