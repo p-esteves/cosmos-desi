@@ -1,6 +1,6 @@
 """
 model_physics.py - Mecanismo físico para o emulador cosmológico Graph E-PINN.
-Implementa o cálculo dos resíduos de Vlasov-Poisson utilizando Flax e jax.grad.
+Implementa a rede neural com cabeça evidencial NIG e operador de Laplaciano de Grafo.
 """
 
 import jax
@@ -19,7 +19,7 @@ class FourierFeatures(nn.Module):
 
     @nn.compact
     def __call__(self, x: jnp.ndarray) -> jnp.ndarray:
-        # B is a fixed (non-trainable) random projection matrix
+        # B is a trainable random projection matrix initialized with standard deviation sigma
         B = self.param(
             'frequency_matrix',
             nn.initializers.normal(stddev=self.sigma),
@@ -34,26 +34,26 @@ class FourierFeatures(nn.Module):
 
 class PhaseSpaceNet(nn.Module):
     """
-    Mapeia as coordenadas de espaço de fase 7D para as predições físicas (f, phi) e 
+    Mapeia as coordenadas 4D (x, y, z, τ) para as predições físicas (f, phi) e 
     parâmetros da distribuição Normal-Inverse-Gamma.
     Os parâmetros cosmológicos (Ωm, σ8) são definidos diretamente no NumPyro 
     como variáveis latentes para preservar o fluxo do gradiente.
     """
-    hidden_dims: Tuple[int, ...] = (256, 256, 256, 256)
+    hidden_dims: Tuple[int, ...] = (128, 128)
     num_fourier: int = 128
     fourier_sigma: float = 10.0
 
     @nn.compact
-    def __call__(self, x: jnp.ndarray) -> Tuple[jnp.ndarray, ...]:
+    def __call__(self, x: jnp.ndarray) -> Tuple[jnp.ndarray, jnp.ndarray, Tuple[jnp.ndarray, ...]]:
         """Forward pass.
 
         Args:
-            x: Input tensor of shape (..., 7) containing
-               (x, y, z, vx, vy, vz, τ).
+            x: Input tensor of shape (..., 4) containing
+               (x, y, z, τ).
 
         Returns:
             Tuple of (f, phi, evidential_params):
-                - f: phase-space distribution value, shape (..., 1)
+                - f: phase-space/density distribution value, shape (..., 1)
                 - phi: gravitational potential, shape (..., 1)
                 - evidential_params: (γ, ν, α, β), each shape (..., 1)
         """
@@ -73,7 +73,7 @@ class PhaseSpaceNet(nn.Module):
                 h_in = nn.Dense(dim, name=f'skip_proj_{i}')(h_in)
             h = h + h_in
 
-        # --- Output Head 1: Phase-space distribution f ---
+        # --- Output Head 1: Distribution/density value f ---
         f = nn.Dense(1, name='head_f')(h)
 
         # --- Output Head 2: Gravitational potential Φ ---
@@ -90,182 +90,81 @@ class PhaseSpaceNet(nn.Module):
         return f, phi, evidential_params
 
 
-# Cálculo dos Resíduos Vlasov-Poisson (Autodiff)
+# Alias para retrocompatibilidade
+CosmologyNet = PhaseSpaceNet
+
+
+# Laplaciano de Grafo Discreto (Mesh-Free Discrete Poisson Operator)
+
+def graph_laplacian_phi(
+    phi: jnp.ndarray,
+    senders: jnp.ndarray,
+    receivers: jnp.ndarray,
+    edge_dist_sq: jnp.ndarray,
+    n_nodes: int,
+    k: int = 16,
+    n_dim: int = 3,
+) -> jnp.ndarray:
+    """Calcula o Laplaciano de Grafo discreto para o potencial gravitacional Φ.
+
+    Fórmula: ∇²Φ_i ≈ (2d / k) * Σ_{j ∈ N(i)} (Φ_j - Φ_i) / ||x_j - x_i||²
+
+    Args:
+        phi: Potencial gravitacional em cada nó, shape (N, 1) ou (N,).
+        senders: Índices dos nós de origem das arestas kNN, shape (E,).
+        receivers: Índices dos nós de destino das arestas kNN, shape (E,).
+        edge_dist_sq: Distância ao quadrado de cada aresta, shape (E,).
+        n_nodes: Número total de nós N.
+        k: Número de vizinhos mais próximos.
+        n_dim: Dimensão espacial (default: 3).
+
+    Returns:
+        Laplaciano (∇²Φ) em cada nó, shape (N,).
+    """
+    phi_flat = phi.squeeze()
+    phi_diff = phi_flat[receivers] - phi_flat[senders]
+    weights = phi_diff / (edge_dist_sq + 1e-8)
+
+    lap = jnp.zeros(n_nodes).at[senders].add(weights)
+    lap = (2.0 * n_dim / float(k)) * lap
+    return lap
+
+
+# Funções Auxiliares Escalares (Autodiff 4D Referência)
 
 def make_scalar_net_f(apply_fn: Callable, params: dict) -> Callable:
-    """Create a scalar-valued function f(x,y,z,vx,vy,vz,τ) → scalar.
-
-    This wraps the network's apply function so that jax.grad can
-    differentiate with respect to individual scalar inputs.
+    """Create a scalar-valued function f(x,y,z,τ) → scalar.
 
     Args:
         apply_fn: The network's apply method (e.g., model.apply).
         params: Frozen parameter dict for the network.
 
     Returns:
-        A function mapping 7 scalar inputs to the scalar f value.
+        A function mapping 4 scalar inputs to the scalar f value.
     """
-    def net_f(x, y, z, vx, vy, vz, tau):
-        inputs = jnp.array([x, y, z, vx, vy, vz, tau])
-        f_val, _, _, _ = apply_fn(params, inputs)
+    def net_f(x, y, z, tau):
+        inputs = jnp.array([x, y, z, tau])
+        f_val, _, _ = apply_fn(params, inputs)
         return f_val.squeeze()
     return net_f
 
 
 def make_scalar_net_phi(apply_fn: Callable, params: dict) -> Callable:
-    """Create a scalar-valued function Φ(x,y,z,vx,vy,vz,τ) → scalar.
+    """Create a scalar-valued function Φ(x,y,z,τ) → scalar.
 
     Args:
         apply_fn: The network's apply method.
         params: Frozen parameter dict for the network.
 
     Returns:
-        A function mapping 7 scalar inputs to the scalar Φ value.
+        A function mapping 4 scalar inputs to the scalar Φ value.
     """
-    def net_phi(x, y, z, vx, vy, vz, tau):
-        inputs = jnp.array([x, y, z, vx, vy, vz, tau])
-        _, phi_val, _, _ = apply_fn(params, inputs)
+    def net_phi(x, y, z, tau):
+        inputs = jnp.array([x, y, z, tau])
+        _, phi_val, _ = apply_fn(params, inputs)
         return phi_val.squeeze()
     return net_phi
 
-
-def vlasov_poisson_residual(
-    apply_fn: Callable,
-    params: dict,
-    x: float, y: float, z: float,
-    vx: float, vy: float, vz: float,
-    tau: float,
-    scale_factor: float = 1.0
-) -> float:
-    """
-    Calcula o resíduo da equação de Vlasov (collisionless Boltzmann).
-    As derivadas parciais são compostas individualmente via jax.grad.
-    """
-    net_f = make_scalar_net_f(apply_fn, params)
-    net_phi = make_scalar_net_phi(apply_fn, params)
-
-    # ∂f/∂τ — temporal derivative
-    df_dtau = jax.grad(net_f, argnums=6)(x, y, z, vx, vy, vz, tau)
-
-    # ∇_x f = (∂f/∂x, ∂f/∂y, ∂f/∂z) — spatial gradient of f
-    df_dx = jax.grad(net_f, argnums=0)(x, y, z, vx, vy, vz, tau)
-    df_dy = jax.grad(net_f, argnums=1)(x, y, z, vx, vy, vz, tau)
-    df_dz = jax.grad(net_f, argnums=2)(x, y, z, vx, vy, vz, tau)
-
-    # ∇_v f = (∂f/∂vx, ∂f/∂vy, ∂f/∂vz) — velocity gradient of f
-    df_dvx = jax.grad(net_f, argnums=3)(x, y, z, vx, vy, vz, tau)
-    df_dvy = jax.grad(net_f, argnums=4)(x, y, z, vx, vy, vz, tau)
-    df_dvz = jax.grad(net_f, argnums=5)(x, y, z, vx, vy, vz, tau)
-
-    # ∇_x Φ = (∂Φ/∂x, ∂Φ/∂y, ∂Φ/∂z) — gravitational force
-    dphi_dx = jax.grad(net_phi, argnums=0)(x, y, z, vx, vy, vz, tau)
-    dphi_dy = jax.grad(net_phi, argnums=1)(x, y, z, vx, vy, vz, tau)
-    dphi_dz = jax.grad(net_phi, argnums=2)(x, y, z, vx, vy, vz, tau)
-
-    # Termo de advecção (escala com a^(-1) para coordenadas comóveis)
-    advection = (1.0 / scale_factor) * (
-        vx * df_dx + vy * df_dy + vz * df_dz
-    )
-    force_term = (
-        dphi_dx * df_dvx + dphi_dy * df_dvy + dphi_dz * df_dvz
-    )
-
-    residual = df_dtau + advection - force_term
-    return residual
-
-
-def poisson_residual(
-    apply_fn: Callable,
-    params: dict,
-    x: float, y: float, z: float,
-    vx: float, vy: float, vz: float,
-    tau: float,
-    omega_m: float = 0.3,
-    H_conf: float = 1.0,
-    delta: float = 0.0
-) -> float:
-    """
-    Resíduo da Equação de Poisson.
-    """
-    net_phi = make_scalar_net_phi(apply_fn, params)
-
-    # ∂²Φ/∂x² — second spatial derivatives (Laplacian components)
-    d2phi_dx2 = jax.grad(
-        jax.grad(net_phi, argnums=0), argnums=0
-    )(x, y, z, vx, vy, vz, tau)
-
-    d2phi_dy2 = jax.grad(
-        jax.grad(net_phi, argnums=1), argnums=1
-    )(x, y, z, vx, vy, vz, tau)
-
-    d2phi_dz2 = jax.grad(
-        jax.grad(net_phi, argnums=2), argnums=2
-    )(x, y, z, vx, vy, vz, tau)
-
-    laplacian_phi = d2phi_dx2 + d2phi_dy2 + d2phi_dz2
-
-    # Poisson: ∇²Φ − (3/2) Ωm H² δ = 0
-    source = 1.5 * omega_m * H_conf**2 * delta
-    residual = laplacian_phi - source
-    return residual
-
-
-# Funções vetorizadas (vmap) para processamento em lote
-
-def make_batched_vlasov_residual(
-    apply_fn: Callable,
-    params: dict,
-    scale_factor: float = 1.0
-) -> Callable:
-    """Create a vmapped Vlasov-Poisson residual for batch evaluation.
-
-    Uses jax.vmap to efficiently compute the residual over N collocation
-    points in parallel, critical for GPU utilization on Tesla T4.
-
-    Args:
-        apply_fn: Network apply function.
-        params: Network parameters.
-        scale_factor: Cosmological scale factor a(τ).
-
-    Returns:
-        Function mapping (N, 7) input array to (N,) residual array.
-    """
-    def single_residual(inputs):
-        x, y, z, vx, vy, vz, tau = inputs
-        return vlasov_poisson_residual(
-            apply_fn, params, x, y, z, vx, vy, vz, tau,
-            scale_factor=scale_factor
-        )
-    return jax.vmap(single_residual)
-
-
-def make_batched_poisson_residual(
-    apply_fn: Callable,
-    params: dict,
-    omega_m: float = 0.3,
-    H_conf: float = 1.0
-) -> Callable:
-    """Create a vmapped Poisson residual for batch evaluation.
-
-    Args:
-        apply_fn: Network apply function.
-        params: Network parameters.
-        omega_m: Matter density parameter.
-        H_conf: Conformal Hubble parameter.
-
-    Returns:
-        Function mapping (N, 7) inputs and (N,) deltas to (N,) residuals.
-    """
-    def single_residual(inputs, delta):
-        x, y, z, vx, vy, vz, tau = inputs
-        return poisson_residual(
-            apply_fn, params, x, y, z, vx, vy, vz, tau,
-            omega_m=omega_m, H_conf=H_conf, delta=delta
-        )
-    return jax.vmap(single_residual)
-
-
-# Funções auxiliares para incerteza evidente
 
 def evidential_uncertainties(
     gamma: jnp.ndarray,
@@ -281,10 +180,6 @@ def evidential_uncertainties(
         Aleatoric:  E[σ²] = β / (α − 1)
         Epistemic:  Var[μ] = β / (ν · (α − 1))
 
-    The aleatoric component captures irreducible data noise, while the
-    epistemic component captures model uncertainty that decreases with
-    more training data — critical for OOD detection in SBI.
-
     Args:
         gamma: Predicted mean, shape (..., 1).
         nu: Virtual evidence for mean (> 0), shape (..., 1).
@@ -299,11 +194,9 @@ def evidential_uncertainties(
     return aleatoric_var, epistemic_var
 
 
-
-
 def create_model(
     rng_key: jnp.ndarray,
-    hidden_dims: Tuple[int, ...] = (256, 256, 256, 256),
+    hidden_dims: Tuple[int, ...] = (128, 128),
     num_fourier: int = 128,
     fourier_sigma: float = 10.0
 ) -> Tuple[PhaseSpaceNet, dict]:
@@ -323,7 +216,8 @@ def create_model(
         num_fourier=num_fourier,
         fourier_sigma=fourier_sigma
     )
-    # Dummy input: single 7D phase-space point
-    dummy_input = jnp.zeros(7)
+    # Dummy input: single 4D coordinate point (x, y, z, tau)
+    dummy_input = jnp.zeros(4)
     params = model.init(rng_key, dummy_input)
     return model, params
+

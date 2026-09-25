@@ -4,18 +4,32 @@ Integra a restrição física como um prior dentro do modelo NumPyro.
 """
 
 import jax
+import jax.core
+try:
+    import jax.extend.core as _jec
+    jax.core.get_opaque_trace_state = _jec.get_opaque_trace_state
+    for _attr in dir(_jec):
+        if not _attr.startswith("__"):
+            try:
+                setattr(jax.core, _attr, getattr(_jec, _attr))
+            except Exception:
+                pass
+except Exception:
+    pass
+
 import jax.numpy as jnp
 import numpyro
 import numpyro.distributions as dist
 from numpyro.infer import SVI, Trace_ELBO, Predictive
 from numpyro.infer.autoguide import AutoNormal, AutoMultivariateNormal
-from numpyro.contrib.module import random_flax_module
+from numpyro.contrib.module import flax_module
 from typing import Optional, Tuple, Dict, Any
 from functools import partial
 
 from model_physics import (
     PhaseSpaceNet,
     evidential_uncertainties,
+    graph_laplacian_phi,
 )
 
 
@@ -25,7 +39,8 @@ def bayesian_epinn_model(
     x_batch: jnp.ndarray,
     y_obs: Optional[jnp.ndarray] = None,
     delta_obs: Optional[jnp.ndarray] = None,
-    hidden_dims: Tuple[int, ...] = (256, 256, 256, 256),
+    graph_data: Optional[Dict[str, jnp.ndarray]] = None,
+    hidden_dims: Tuple[int, ...] = (128, 128),
     num_fourier: int = 128,
     fourier_sigma: float = 10.0,
     prior_scale: float = 1.0,
@@ -33,25 +48,27 @@ def bayesian_epinn_model(
     omega_m_prior_std: float = 0.05,
     sigma8_prior_mean: float = 0.811,
     sigma8_prior_std: float = 0.10,
+    galaxy_bias_prior_mean: float = 2.0,
+    galaxy_bias_prior_std: float = 0.30,
     H_conf: float = 1.0,
     use_flat_prior: bool = False,
+    use_physics: bool = True,
 ):
     """
-    Modelo generativo para SVI.
-    Variáveis cosmológicas são incluídas como priors diretos para estabilizar
-    a amostragem durante a otimização ELBO.
+    Modelo generativo Bayesiano com restrição discreta de Poisson via Laplaciano de Grafo kNN.
     """
     N = x_batch.shape[0]
 
     # Variáveis Latentes Cosmológicas
-    # These are direct latent variables — the guide learns q(Ωm) and q(σ₈)
-    # as simple Normal distributions, ensuring proper gradient flow.
     if use_flat_prior:
         omega_m = numpyro.sample(
             "Omega_m", dist.Uniform(0.05, 0.60)
         )
         sigma_8 = numpyro.sample(
             "sigma_8", dist.Uniform(0.3, 1.4)
+        )
+        galaxy_bias = numpyro.sample(
+            "galaxy_bias", dist.Uniform(1.0, 4.0)
         )
     else:
         omega_m = numpyro.sample(
@@ -68,43 +85,46 @@ def bayesian_epinn_model(
                 low=0.3, high=1.4,
             ),
         )
+        galaxy_bias = numpyro.sample(
+            "galaxy_bias",
+            dist.TruncatedNormal(
+                loc=galaxy_bias_prior_mean, scale=galaxy_bias_prior_std,
+                low=1.0, high=4.0,
+            ),
+        )
 
-    # Rede Neural (Priors dos pesos)
-    net = random_flax_module(
+    # Rede Neural (pesos Flax otimizados via SVI Adam)
+    net = flax_module(
         "epinn",
         PhaseSpaceNet(
             hidden_dims=hidden_dims,
             num_fourier=num_fourier,
             fourier_sigma=fourier_sigma,
         ),
-        prior=dist.Normal(0.0, prior_scale),
-        input_shape=(7,),
+        input_shape=(4,),
     )
 
     # Forward pass
     f_pred, phi_pred, evid_params = jax.vmap(net)(x_batch)
     gamma, nu, alpha, beta = evid_params
 
-    # Clamp NIG parameters for numerical stability BEFORE uncertainty calc.
-    # With Bayesian weight sampling, softplus can yield values near zero,
-    # making alpha ≈ 1.0 and causing β/(α-1) → inf.
+    # Clamp dos parâmetros NIG para estabilidade numérica
     alpha_safe = jnp.clip(alpha, min=1.01)
     nu_safe = jnp.clip(nu, min=0.01)
     beta_safe = jnp.clip(beta, min=0.01)
 
-    # Evidential uncertainty decomposition (using safe params)
+    # Decomposição de incerteza evidente
     aleatoric_var, epistemic_var = evidential_uncertainties(
         gamma, nu_safe, alpha_safe, beta_safe
     )
 
-    # Store predictions as deterministic sites for posterior analysis
+    # Registro determinístico
     numpyro.deterministic("f_pred", f_pred.squeeze())
     numpyro.deterministic("phi_pred", phi_pred.squeeze())
     numpyro.deterministic("aleatoric_var", aleatoric_var.squeeze())
     numpyro.deterministic("epistemic_var", epistemic_var.squeeze())
 
-    # Likelihood dos dados
-    # Reuse already-clipped NIG parameters from above
+    # Likelihood dos dados observados
     df = 2.0 * alpha_safe.squeeze()
     loc = gamma.squeeze()
     scale_t = jnp.sqrt(
@@ -118,59 +138,48 @@ def bayesian_epinn_model(
             obs=y_obs,
         )
 
-    # Poisson Eq embutida via fator
-    # The Poisson equation: ∇²Φ = (3/2) Ωm H² δ
-    # We enforce this as a soft constraint connecting Ωm to the network's
-    # potential output Φ. The key insight: the network predicts Φ(x) at
-    # each galaxy position, and the Poisson equation demands that Φ is
-    # consistent with the observed density field δ scaled by Ωm.
-    #
-    # Since we can't compute ∇²Φ inside the numpyro model efficiently,
-    # we use a proxy: the network's Φ should scale linearly with Ωm.
-    # We enforce: Φ_predicted ∝ Ωm · δ_observed (up to constants).
-    sigma_physics = numpyro.sample(
-        "sigma_physics", dist.HalfCauchy(scale=1.0)
-    )
+    # Discrete Poisson equation on Graph: nabla^2 Phi - (3/2) (Omega_m / b) H^2 delta_g = 0
+    if use_physics and delta_obs is not None and graph_data is not None and "senders" in graph_data:
+        sigma_physics = numpyro.sample(
+            "sigma_physics", dist.HalfCauchy(scale=1.0)
+        )
+        # Poisson source term: delta_m = delta_g / b
+        poisson_source = 1.5 * (omega_m / galaxy_bias) * (H_conf**2) * delta_obs
 
-    if delta_obs is not None:
-        # Poisson source term: (3/2) Ωm H² δ
-        poisson_source = 1.5 * omega_m * H_conf**2 * delta_obs
-
-        # The predicted potential should be proportional to the source
-        # Normalize both to compare shapes (not absolute scales)
-        phi_flat = phi_pred.squeeze()
-        phi_mean = jnp.mean(phi_flat)
-        phi_std = jnp.std(phi_flat) + 1e-8
-        phi_norm = (phi_flat - phi_mean) / phi_std
-
-        source_mean = jnp.mean(poisson_source)
-        source_std = jnp.std(poisson_source) + 1e-8
-        source_norm = (poisson_source - source_mean) / source_std
-
-        # Physics factor: penalize mismatch between Φ and Poisson source
-        physics_mismatch = phi_norm - source_norm
+        lap_phi = graph_laplacian_phi(
+            phi_pred,
+            graph_data["senders"],
+            graph_data["receivers"],
+            graph_data["edge_dist_sq"],
+            n_nodes=N,
+            k=int(graph_data.get("k", 16)),
+        )
+        physics_residual = lap_phi - poisson_source
         numpyro.factor(
             "poisson_physics",
-            -0.5 * jnp.sum(physics_mismatch**2) / (sigma_physics**2 + 1e-6)
+            -0.5 * jnp.sum(physics_residual**2) / (sigma_physics**2 + 1e-6)
         )
 
-    # Restrição p/ sigma8
-    # σ₈ controls the amplitude of δ. We use the observed variance of
-    # the density field as a proxy: Var(δ) ∝ σ₈².
+    # Constraint on fluctuation amplitude: std(delta_g) ≈ b * sigma_8 * D(z)
     if delta_obs is not None:
-        observed_sigma = jnp.std(delta_obs)
+        D_growth = 0.5  # Growth factor at fiducial z ~ 0.7 for DESI LRGs
+        expected_sigma_g = galaxy_bias * sigma_8 * D_growth
+        observed_sigma_g = jnp.std(delta_obs)
         numpyro.sample(
-            "sigma8_constraint",
-            dist.Normal(sigma_8, 0.1),
-            obs=observed_sigma,
+            "sigma8_amplitude",
+            dist.Normal(expected_sigma_g, 0.05),
+            obs=observed_sigma_g,
         )
+
+
+
 
 
 # Ciclo de Otimização SVI
 
 def create_svi(
     model_fn,
-    guide_type: str = "autonormal",
+    guide_type: str = "automvn",
     learning_rate: float = 1e-3,
 ) -> Tuple[SVI, Any]:
     """Create an SVI optimizer with the specified guide.
@@ -211,34 +220,14 @@ def train_svi(
     x_batch: Optional[jnp.ndarray] = None,
     y_obs: Optional[jnp.ndarray] = None,
     delta_obs: Optional[jnp.ndarray] = None,
+    graph_data: Optional[Dict] = None,
     log_every: int = 100,
 ) -> Tuple[Any, list]:
     """Execute the SVI training loop optimizing the ELBO.
-
-    The ELBO is:
-        L = E_q(θ)[log p(D, R=0 | θ, Ωm, σ₈)] - D_KL[q(θ, Ωm, σ₈) || p(θ, Ωm, σ₈)]
-
-    Maximizing ELBO simultaneously:
-    - Fits the observed data (galaxy catalog)
-    - Enforces the Poisson physics connecting Ωm to Φ
-    - Constrains σ₈ via density field amplitude
-    - Regularizes weights toward the prior
-
-    Args:
-        svi: Initialized SVI object.
-        rng_key: JAX PRNG key.
-        num_steps: Number of optimization steps.
-        x_batch: Input phase-space coordinates, shape (N, 7).
-        y_obs: Observed log-density, shape (N,).
-        delta_obs: Observed density contrast, shape (N,).
-        log_every: Print loss every N steps.
-
-    Returns:
-        Tuple of (final_svi_state, loss_history).
     """
     losses = []
 
-    svi_state = svi.init(rng_key, x_batch, y_obs, delta_obs)
+    svi_state = svi.init(rng_key, x_batch, y_obs, delta_obs, graph_data)
 
     print(f"{'Step':>6} | {'ELBO Loss':>12}")
     print("-" * 25)
@@ -246,7 +235,7 @@ def train_svi(
     for step in range(num_steps):
         rng_key, step_key = jax.random.split(rng_key)
 
-        svi_state, loss = svi.update(svi_state, x_batch, y_obs, delta_obs)
+        svi_state, loss = svi.update(svi_state, x_batch, y_obs, delta_obs, graph_data)
         losses.append(float(loss))
 
         if (step + 1) % log_every == 0 or step == 0:
@@ -266,25 +255,10 @@ def get_posterior_samples(
     rng_key: jnp.ndarray,
     x_test: jnp.ndarray,
     delta_test: Optional[jnp.ndarray] = None,
+    graph_data: Optional[Dict] = None,
     num_samples: int = 200,
 ) -> Dict[str, jnp.ndarray]:
     """Draw posterior predictive samples for uncertainty quantification.
-
-    Samples θ, Ωm, σ₈ ~ q(θ, Ωm, σ₈) from the learned variational
-    posterior, then runs the forward model to get predictions.
-
-    Args:
-        svi: SVI instance.
-        svi_state: Trained SVI state.
-        model_fn: NumPyro model function.
-        guide: Variational guide.
-        rng_key: JAX PRNG key.
-        x_test: Test inputs, shape (M, 7).
-        delta_test: Test density contrast, shape (M,).
-        num_samples: Number of posterior samples.
-
-    Returns:
-        Dictionary of posterior predictive samples.
     """
     params = svi.get_params(svi_state)
     predictive = Predictive(
@@ -292,10 +266,10 @@ def get_posterior_samples(
         guide=guide,
         params=params,
         num_samples=num_samples,
-        return_sites=["Omega_m", "sigma_8", "f_pred", "phi_pred", "aleatoric_var", "epistemic_var"],
+        return_sites=["Omega_m", "sigma_8", "galaxy_bias", "f_pred", "phi_pred", "aleatoric_var", "epistemic_var"],
     )
 
-    samples = predictive(rng_key, x_test, delta_obs=delta_test)
+    samples = predictive(rng_key, x_test, delta_obs=delta_test, graph_data=graph_data)
     return samples
 
 
@@ -303,15 +277,6 @@ def summarize_posterior(
     samples: Dict[str, jnp.ndarray]
 ) -> Dict[str, Dict[str, float]]:
     """Summarize posterior predictive samples into point estimates.
-
-    Computes mean, std, and quantiles [5%, 50%, 95%] for each
-    predicted quantity.
-
-    Args:
-        samples: Dictionary of posterior samples from get_posterior_samples.
-
-    Returns:
-        Nested dictionary with summary statistics for each quantity.
     """
     summary = {}
     for key in ["f_pred", "phi_pred"]:
@@ -326,7 +291,6 @@ def summarize_posterior(
             }
 
     # Cosmological parameters (the main science targets)
-    # These are now DIRECT latent variables, not network outputs
     if "Omega_m" in samples:
         om = samples["Omega_m"]
         summary["Omega_m"] = {
@@ -345,6 +309,15 @@ def summarize_posterior(
             "q50": float(jnp.percentile(s8, 50)),
             "q95": float(jnp.percentile(s8, 95)),
         }
+    if "galaxy_bias" in samples:
+        gb = samples["galaxy_bias"]
+        summary["galaxy_bias"] = {
+            "mean": float(jnp.mean(gb)),
+            "std": float(jnp.std(gb)),
+            "q05": float(jnp.percentile(gb, 5)),
+            "q50": float(jnp.percentile(gb, 50)),
+            "q95": float(jnp.percentile(gb, 95)),
+        }
 
     # Uncertainty decomposition
     if "aleatoric_var" in samples and "epistemic_var" in samples:
@@ -356,3 +329,4 @@ def summarize_posterior(
         }
 
     return summary
+

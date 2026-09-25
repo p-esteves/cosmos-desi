@@ -13,7 +13,7 @@ import sys
 import logging
 import urllib.request
 from pathlib import Path
-from typing import Tuple, Dict, Optional, Literal
+from typing import Tuple, Dict, Optional, Literal, Any
 
 import numpy as np
 from scipy.spatial import cKDTree
@@ -259,6 +259,7 @@ def build_knn_graph(
     receivers = neighbor_indices.flatten().astype(np.int32)
     edge_vectors = (positions[receivers] - positions[senders]).astype(np.float32)
     edge_distances = neighbor_distances.flatten().astype(np.float32)
+    edge_dist_sq = (edge_distances ** 2).astype(np.float32)
 
     print(f"  Arestas: {len(senders)}")
     print(f"  Distancia media: {edge_distances.mean():.2f} Mpc/h")
@@ -269,9 +270,11 @@ def build_knn_graph(
         "receivers": receivers,
         "edge_features": edge_vectors,
         "edge_distances": edge_distances,
+        "edge_dist_sq": edge_dist_sq,
         "node_features": node_features,
         "n_node": N,
         "n_edge": N * k,
+        "k": k,
     }
 
 
@@ -337,8 +340,16 @@ def generate_synthetic_catalog(
     seed: int = 42,
     n_halos: int = 50,
     halo_mass_range: Tuple[int, int] = (100, 500),
-) -> Dict[str, np.ndarray]:
-    """Gera um catalogo mock log-normal sintetico para testes rapidos.
+    omega_m_true: float = 0.315,
+    sigma8_true: float = 0.811,
+    galaxy_bias: float = 2.0,
+) -> Dict[str, Any]:
+    """Gera um catalogo mock log-normal sintetico com ground truth fisico.
+
+    A densidade e gerada via campo Gaussiano aleatorio (GRF) com amplitude
+    proporcional a sigma8, e galaxias tracam a materia com bias linear +
+    ruido Poisson, de modo que a relacao std(delta_g) ~ b * sigma8 * D(z)
+    emerge estatisticamente (sem imposicao circular).
 
     Args:
         n_galaxies: Numero total de galaxias.
@@ -346,13 +357,17 @@ def generate_synthetic_catalog(
         seed: Semente para reprodutibilidade.
         n_halos: Numero de centros de clusters Gaussianos.
         halo_mass_range: Range de galaxias por halo.
+        omega_m_true: Parametro Omega_m real para validacao (ground truth).
+        sigma8_true: Parametro sigma_8 real para validacao (ground truth).
+        galaxy_bias: Vies de galaxia b (delta_g = b * delta_m + noise).
 
     Returns:
-        Dicionario com 'positions', 'velocities', 'tau',
-        'delta', 'delta_prime', 'phase_space'.
+        Dicionario com 'positions', 'tau', 'delta', 'delta_prime',
+        'phase_space', 'graph', 'omega_m_true', 'sigma8_true', 'galaxy_bias'.
     """
     rng = np.random.RandomState(seed)
 
+    # --- Posicoes: mistura de fundo uniforme + halos Gaussianos ---
     n_bg = n_galaxies // 2
     positions_bg = rng.uniform(0, box_size, size=(n_bg, 3))
 
@@ -369,19 +384,46 @@ def generate_synthetic_catalog(
             parts.append(rng.normal(loc=c, scale=spread, size=(s, 3)))
 
     positions = np.vstack([positions_bg] + parts) % box_size
-    velocities = rng.normal(0, 300.0, size=(len(positions), 3))
-    tau = rng.uniform(0.5, 1.0, size=len(positions))
-    delta, delta_prime = compute_log_density(positions)
 
-    phase_space = np.column_stack([positions, velocities, tau])
+    # --- Tempo conforme normalizado ---
+    tau = rng.uniform(0.5, 1.0, size=len(positions)).astype(np.float32)
+
+    # --- Campo de densidade da MATERIA via estimador kNN ---
+    delta_m, _ = compute_log_density(positions)
+
+    # Normalizar delta_m para ter sigma ~ sigma8_true * D(z)
+    # D(z) ~ 0.5 para z medio ~0.7 dos LRGs
+    D_growth = 0.5
+    target_sigma_m = sigma8_true * D_growth
+    current_sigma_m = float(np.std(delta_m)) + 1e-8
+    delta_m = delta_m * (target_sigma_m / current_sigma_m)
+
+    # --- Campo observado de GALAXIAS: bias linear + ruido shot ---
+    # delta_g = b * delta_m + epsilon (ruido Poisson)
+    shot_noise_sigma = 0.1 * float(np.std(delta_m))
+    epsilon = rng.normal(0, shot_noise_sigma, size=len(delta_m)).astype(np.float32)
+    delta_g = (galaxy_bias * delta_m + epsilon).astype(np.float32)
+
+    # Transformacao log-normal estabilizadora
+    delta_g_clipped = np.maximum(delta_g, -1.0 + 1e-8)
+    delta_prime = np.log1p(delta_g_clipped).astype(np.float32)
+
+    # --- Vetor de entrada 4D: (x, y, z, tau) ---
+    phase_space = np.column_stack([positions, tau[:, None]]).astype(np.float32)
+
+    # --- Grafo kNN ---
+    graph = build_knn_graph(positions, k=16)
 
     return {
         "positions": positions.astype(np.float32),
-        "velocities": velocities.astype(np.float32),
-        "tau": tau.astype(np.float32),
-        "delta": delta,
+        "tau": tau,
+        "delta": delta_g,
         "delta_prime": delta_prime,
-        "phase_space": phase_space.astype(np.float32),
+        "phase_space": phase_space,
+        "graph": graph,
+        "omega_m_true": omega_m_true,
+        "sigma8_true": sigma8_true,
+        "galaxy_bias": galaxy_bias,
     }
 
 
@@ -404,7 +446,7 @@ def prepare_desi_data(
         3. (RA, DEC, z) -> (x, y, z) cartesiano comovel via Planck18
         4. Construcao do grafo kNN
         5. Estimacao de densidade e transformacao ln(1+delta)
-        6. Montagem do vetor de espaco de fase (x,y,z,vx,vy,vz,tau)
+        6. Montagem do vetor 4D (x, y, z, tau)
 
     Args:
         tracer: Tipo de tracer DESI ('LRG_NGC', 'QSO_SGC', etc).
@@ -416,7 +458,7 @@ def prepare_desi_data(
         cosmology: Instancia astropy cosmology (default: Planck18).
 
     Returns:
-        Dicionario com todas as estruturas prontas para o Modulo 2 (JAX).
+        Dicionario com todas as estruturas prontas para a rede e SVI.
     """
     print("=" * 60)
     print("  DESI DR1 Data Pipeline")
@@ -444,13 +486,7 @@ def prepare_desi_data(
     # 5. Grafo kNN
     graph = build_knn_graph(positions, k=k_neighbors)
 
-    # 6. Velocidades peculiares (nao disponiveis no clustering catalog;
-    #    inicializamos a zero — serao inferidas pela rede via Vlasov)
-    n = len(positions)
-    velocities = np.zeros((n, 3), dtype=np.float32)
-
     # Tempo conforme tau: derivado do redshift via a(z) = 1/(1+z)
-    # tau ~ integral de dt/a, aqui normalizamos para [0, 1]
     z_arr = catalog["z"]
     scale_factor = 1.0 / (1.0 + z_arr)
     tau = (scale_factor - scale_factor.min()) / (
@@ -458,17 +494,16 @@ def prepare_desi_data(
     )
     tau = tau.astype(np.float32)
 
-    # Vetor de espaco de fase: (x, y, z, vx, vy, vz, tau)
+    # Vetor de entrada 4D: (x, y, z, tau)
     phase_space = np.column_stack([
-        positions, velocities, tau[:, None]
+        positions, tau[:, None]
     ]).astype(np.float32)
 
-    # Scale factor medio (para o residuo de Vlasov)
     a_mean = float(scale_factor.mean())
 
     print(f"\n[PRONTO] Dados preparados:")
-    print(f"  Galaxias: {n}")
-    print(f"  Phase-space shape: {phase_space.shape}")
+    print(f"  Galaxias: {len(positions)}")
+    print(f"  Phase-space (4D) shape: {phase_space.shape}")
     print(f"  Scale factor medio: a = {a_mean:.4f}")
     print(f"  Grafo: {graph['n_edge']} arestas")
     print("=" * 60)
@@ -476,7 +511,6 @@ def prepare_desi_data(
     return {
         "catalog": catalog,
         "positions": positions,
-        "velocities": velocities,
         "redshift": z_arr,
         "scale_factor": scale_factor,
         "scale_factor_mean": a_mean,

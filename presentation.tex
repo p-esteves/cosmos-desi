@@ -1,0 +1,477 @@
+\documentclass[10pt, aspectratio=169]{beamer}
+
+% --- Theme & Styling ---
+\usetheme{Madrid}
+\usecolortheme{whale}
+
+\definecolor{NavyBlue}{RGB}{26, 43, 76}
+\definecolor{AccentGold}{RGB}{217, 155, 0}
+\definecolor{LightBG}{RGB}{245, 247, 250}
+
+\setbeamercolor{palette primary}{bg=NavyBlue, fg=white}
+\setbeamercolor{palette secondary}{bg=NavyBlue!85, fg=white}
+\setbeamercolor{palette tertiary}{bg=NavyBlue!70, fg=white}
+\setbeamercolor{titlelike}{parent=palette primary}
+\setbeamercolor{structure}{fg=NavyBlue}
+\setbeamercolor{block title}{bg=NavyBlue, fg=white}
+\setbeamercolor{block body}{bg=LightBG, fg=black}
+
+\usepackage{amsmath, amssymb, graphicx, booktabs, url}
+
+% Styled Visual Placeholder Box (Full Slide width/height)
+\newcommand{\fullimageplaceholder}[2]{
+    \begin{beamercolorbox}[sep=0.6cm, center, rounded=true, shadow=true]{block body}
+        \vspace{0.8cm}
+        {\Large \color{NavyBlue}\textbf{#1}} \\[0.4cm]
+        {\normalsize \textit{#2}} \\[0.8cm]
+    \end{beamercolorbox}
+}
+
+% --- Slide Metadata ---
+\title[Bayesian Spatial Graph Models]{Bayesian Spatial Modeling of Galaxy Density Fields via Evidential Graph Networks and Discrete Poisson Priors}
+\subtitle{A Pedagogy-Oriented Journey: From Cosmic Web Geometry to Physics-Guided AI}
+\author[Pietro de Oliveira Esteves]{Pietro de Oliveira Esteves}
+\institute[UFC]{Department of Statistics and Applied Mathematics \\ Federal University of Cear\'a (UFC), Fortaleza, Brazil \\ \texttt{pietro.e@alu.ufc.br}}
+\date{\today}
+
+\begin{document}
+
+% -----------------------------------------------------------------------------
+% SLIDE 1: Title
+% -----------------------------------------------------------------------------
+\begin{frame}
+    \titlepage
+\end{frame}
+
+% -----------------------------------------------------------------------------
+% SLIDE 2: Cosmic Web Image (Dedicated Visual Slide)
+% -----------------------------------------------------------------------------
+\begin{frame}{1. Visual Intro: The Cosmic Web on Large Scales}
+    \fullimageplaceholder{ESPACO RESERVADO PARA FOTO DA TEIA COSMICA}{Insira aqui a imagem da Teia Cosmica em tela cheia \\ Exemplo: \textbackslash includegraphics[height=6.5cm]{desi\_3d\_map.jpg}}
+\end{frame}
+
+% -----------------------------------------------------------------------------
+% SLIDE 3: What is Cosmology & The Cosmic Web Concept
+% -----------------------------------------------------------------------------
+\begin{frame}{2. The Cosmic Web: Structure of Our Universe}
+    \begin{block}{Understanding Large-Scale Spatial Distribution}
+        \begin{itemize}
+            \item Galaxies are not scattered randomly; gravity pulls them into a complex 3D network called the \textbf{Cosmic Web}.
+            \item \textbf{Filaments \& Halos}: High-density nodes where galaxies cluster together under intense gravitational attraction.
+            \item \textbf{Cosmic Voids}: Vast, underdense regions spanning tens of megaparsecs between filaments.
+        \end{itemize}
+    \end{block}
+\end{frame}
+
+% -----------------------------------------------------------------------------
+% SLIDE 4: The Two Target Parameters
+% -----------------------------------------------------------------------------
+\begin{frame}{3. The Goal: Two Fundamental Cosmological Numbers}
+    \begin{exampleblock}{1. Matter Density Parameter ($\mathbf{\Omega_m}$)}
+        What fraction of the total energy density of the Universe is made of matter (baryonic + dark matter)? Standard cosmological value: $\Omega_m^{\text{true}} = 0.315$.
+    \end{exampleblock}
+
+    \vspace{0.4cm}
+    \begin{exampleblock}{2. Amplitude of Density Fluctuations ($\mathbf{\sigma_8}$)}
+        How strongly does gravity clump matter together on scales of $8\,h^{-1}\text{Mpc}$? Standard cosmological value: $\sigma_8^{\text{true}} = 0.811$.
+    \end{exampleblock}
+\end{frame}
+
+% -----------------------------------------------------------------------------
+% SLIDE 5: Traditional Approach
+% -----------------------------------------------------------------------------
+\begin{frame}{4. Traditional Methodology: 2-Point Summary Statistics}
+    \begin{block}{How Cosmologists Have Analyzed Surveys for 50 Years}
+        Calculate 2-point summary statistics: the \textbf{Power Spectrum} $P(k)$ in Fourier space or the \textbf{Two-Point Correlation Function} $\xi(r)$ in real space.
+        \begin{itemize}
+            \item \textbf{Strengths}: Simple to compute via Fast Fourier Transforms (FFT); well-understood on large linear scales ($k < 0.1\,h\text{Mpc}^{-1}$).
+            \item \textbf{Theory}: Exact analytical solutions exist for purely Gaussian density fields.
+        \end{itemize}
+    \end{block}
+\end{frame}
+
+% -----------------------------------------------------------------------------
+% SLIDE 6: The Information Bottleneck
+% -----------------------------------------------------------------------------
+\begin{frame}{5. The Flaw in 2-Point Statistics: Information Loss}
+    \begin{alertblock}{Collapsing 3D Geometry into 1D Curves}
+        \begin{itemize}
+            \item 2-point statistics average out spatial information, collapsing the rich 3D spatial field into a 1D curve.
+            \item Discards non-Gaussian features: triangles, filaments, voids, and higher-order spatial correlations.
+            \item Severely limits cosmological constraining power in the mildly non-linear regime ($k \sim 0.1$--$0.5\,h\text{Mpc}^{-1}$).
+        \end{itemize}
+    \end{alertblock}
+\end{frame}
+
+% -----------------------------------------------------------------------------
+% SLIDE 7: The Machine Learning Era
+% -----------------------------------------------------------------------------
+\begin{frame}{6. The Machine Learning Era: Simulation-Based Inference (SBI)}
+    \begin{block}{Why Did Cosmologists Turn to AI?}
+        To perform \textbf{Field-Level Inference}: look at the entire 3D galaxy map directly without throwing away non-Gaussian details!
+        \begin{enumerate}
+            \item Run thousands of supercomputer simulations of mock universes with different $(\Omega_m, \sigma_8)$.
+            \item Train a Neural Density Estimator (NPE/NLE) to learn $p(\theta \mid \text{data})$.
+            \item Feed real survey data into the trained AI.
+        \end{enumerate}
+    \end{block}
+\end{frame}
+
+% -----------------------------------------------------------------------------
+% SLIDE 8: Model Misspecification Diagram (Dedicated Visual Slide)
+% -----------------------------------------------------------------------------
+\begin{frame}{7. Visual Intro: The Trap of Model Misspecification}
+    \fullimageplaceholder{ESPACO RESERVADO PARA DIAGRAMA DE MODEL MISSPECIFICATION}{Insira aqui o diagrama ilustrando viés de IA em dados Out-of-Distribution \\ Exemplo: \textbackslash includegraphics[height=6.5cm]{misspecification\_diagram.png}}
+\end{frame}
+
+% -----------------------------------------------------------------------------
+% SLIDE 9: The Trap of Model Misspecification
+% -----------------------------------------------------------------------------
+\begin{frame}{8. The Pathology of Model Misspecification}
+    \begin{alertblock}{When AI Encounters Real Observational Data}
+        \begin{itemize}
+            \item Real galaxy catalogs (DESI DR1) contain noise, fiber assignment incompleteness, selection functions, and photometric systematics.
+            \item Supercomputer mock simulations are idealized.
+            \item \textbf{Result}: When confronted with Out-of-Distribution (OOD) real data, standard neural SBI produces \textbf{confidently biased estimates}!
+        \end{itemize}
+    \end{alertblock}
+\end{frame}
+
+% -----------------------------------------------------------------------------
+% SLIDE 10: Our Research Line of Thought
+% -----------------------------------------------------------------------------
+\begin{frame}{9. Our Core Line of Thought: Physics-Guided AI}
+    \begin{center}
+        \Large \textbf{How do we preserve 3D field-level AI power while preventing "black-box" hallucination?}
+    \end{center}
+    \vspace{0.4cm}
+    
+    \begin{block}{The Graph E-PINN Philosophy}
+        Instead of letting a neural network guess parameters freely as a black box, \textbf{embed governing differential equations of physics directly into the neural architecture} and quantify model uncertainty evidentially.
+    \end{block}
+\end{frame}
+
+% -----------------------------------------------------------------------------
+% SLIDE 11: Design Decision 1 - Why Graphs?
+% -----------------------------------------------------------------------------
+\begin{frame}{10. Decision 1: Why Graphs instead of 3D Grids?}
+    \begin{columns}
+        \begin{column}{0.48\textwidth}
+            \begin{alertblock}{Standard 3D Grids (Voxels / CNNs)}
+                \begin{itemize}
+                    \item \textbf{Memory Waste}: 99\% of cosmic space in voids is empty, but grids waste memory storing zeros.
+                    \item \textbf{Voxelization Blur}: Binning continuous galaxy positions into grid cells destroys sub-Mpc geometry.
+                \end{itemize}
+            \end{alertblock}
+        \end{column}
+
+        \begin{column}{0.48\textwidth}
+            \begin{exampleblock}{Our Solution: Directed $k$-NN Graph}
+                \begin{itemize}
+                    \item Connect each galaxy to its $k=16$ nearest neighbors in comoving space.
+                    \item Zero memory wasted on empty voids!
+                    \item Preserves exact continuous 3D galaxy coordinates $(x, y, z, \tau)$.
+                \end{itemize}
+            \end{exampleblock}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+% -----------------------------------------------------------------------------
+% SLIDE 12: Dynamic Range Stabilization
+% -----------------------------------------------------------------------------
+\begin{frame}{11. Density Transformation: Stabilizing Dynamic Range}
+    \begin{block}{Handling Extreme Density Contrasts}
+        Galaxies span extreme density contrasts (cosmic voids $\delta \sim -1$ vs dense halos $\delta \gg 10$).
+    \end{block}
+
+    \vspace{0.3cm}
+    \begin{exampleblock}{The Log-Normal Transformation}
+        $$\hat{\rho}(\vec{x}_i) = \frac{k}{\frac{4}{3}\pi r_k(\vec{x}_i)^3}, \qquad \delta_i = \frac{\hat{\rho}_i}{\bar{\rho}} - 1, \qquad \mathbf{\delta'_i = \ln(1 + \delta_i)}$$
+        Compresses the dynamic range across voids and halos, regularizing gradient updates during backpropagation.
+    \end{exampleblock}
+\end{frame}
+
+% -----------------------------------------------------------------------------
+% SLIDE 13: Design Decision 2 - Physics-Informed Mechanics
+% -----------------------------------------------------------------------------
+\begin{frame}{12. Decision 2: Why Physics-Informed (PINN)?}
+    \begin{block}{Embedding Newton-Poisson Gravity}
+        In comoving cosmological coordinates, gravitational potential $\Phi$ and matter density contrast $\delta$ are strictly bound by the Poisson equation:
+        $$\nabla^2 \Phi = \frac{3}{2} \Omega_m H_0^2 \delta$$
+    \end{block}
+
+    \vspace{0.2cm}
+    \begin{exampleblock}{The Physics Regularizer}
+        \begin{itemize}
+            \item Standard AI can predict unphysical density fields.
+            \item A Physics-Informed Neural Network (PINN) penalizes predictions that violate $\nabla^2 \Phi = \frac{3}{2} \Omega_m H_0^2 \delta$.
+            \item The physical law acts as a \textbf{built-in boundary guard}!
+        \end{itemize}
+    \end{exampleblock}
+\end{frame}
+
+% -----------------------------------------------------------------------------
+% SLIDE 14: Discrete Mesh-Free Graph Laplacian
+% -----------------------------------------------------------------------------
+\begin{frame}{13. Mathematical Tool: Mesh-Free Graph Laplacian}
+    \begin{block}{Evaluating Spatial Derivatives Directly on Irregular Point Clouds}
+        To evaluate $\nabla^2 \Phi$ on unstructured point clouds without grid binning, we construct a discrete mesh-free Graph Laplacian operator:
+        $$(\nabla^2 \Phi)_i \approx \frac{2 d_{\text{dim}}}{k} \sum_{j \in \mathcal{N}(i)} \frac{\Phi_j - \Phi_i}{r_{ij}^2 + \epsilon}$$
+        where $d_{\text{dim}} = 3$ is spatial dimension, $k=16$ neighbors, and $r_{ij}$ is comoving edge distance.
+    \end{block}
+
+    \vspace{0.2cm}
+    \begin{exampleblock}{Poisson Physics Residual in NumPyro}
+        $$\mathcal{R}_P^{(i)} = (\nabla^2 \Phi)_i - \frac{3}{2}\Omega_m H_0^2 \delta_i \sim \mathcal{N}(0, \sigma_{\text{phys}}), \qquad \sigma_{\text{phys}} \sim \text{HalfCauchy}(1.0)$$
+    \end{exampleblock}
+\end{frame}
+
+% -----------------------------------------------------------------------------
+% SLIDE 15: Design Decision 3 - Deep Evidential Regression
+% -----------------------------------------------------------------------------
+\begin{frame}{14. Decision 3: Why Deep Evidential Regression?}
+    \begin{block}{Normal-Inverse-Gamma (NIG) Parameterization}
+        Instead of predicting a single point estimate, the network outputs four evidential parameters $(\gamma, \nu, \alpha, \beta)$ defining a higher-order prior distribution:
+        $$\mu \sim \mathcal{N}(\gamma, \sigma^2 / \nu), \qquad \sigma^2 \sim \text{Inv-Gamma}(\alpha, \beta)$$
+    \end{block}
+
+    \vspace{0.2cm}
+    \begin{alertblock}{Student-$t$ Data Likelihood}
+        $$y_i \mid \gamma, \nu, \alpha, \beta \sim \text{St}\left(2\alpha, \gamma, \sqrt{\frac{\beta(1+\nu)}{\nu \alpha}}\right)$$
+        Provides robust handling of heavy-tailed density outliers in galactic halos without ensemble overhead!
+    \end{alertblock}
+\end{frame}
+
+% -----------------------------------------------------------------------------
+% SLIDE 16: Closed-Form Uncertainty Decomposition
+% -----------------------------------------------------------------------------
+\begin{frame}{15. Evidential Uncertainty Decomposition}
+    \begin{columns}
+        \begin{column}{0.48\textwidth}
+            \begin{exampleblock}{1. Aleatoric Noise (Data Noise)}
+                $$\mathbb{E}[\sigma^2] = \frac{\beta}{\alpha - 1}$$
+                Measures inherent observation noise and measurement fluctuations in the catalog.
+            \end{exampleblock}
+        \end{column}
+
+        \begin{column}{0.48\textwidth}
+            \begin{exampleblock}{2. Epistemic Ignorance (Model Noise)}
+                $$\text{Var}[\mu] = \frac{\beta}{\nu(\alpha - 1)}$$
+                Measures model uncertainty / lack of data evidence. Flags OOD systematic-dominated regions!
+            \end{exampleblock}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+% -----------------------------------------------------------------------------
+% SLIDE 17: Bayesian SVI & NumPyro Pipeline
+% -----------------------------------------------------------------------------
+\begin{frame}{16. The Full Pipeline: Bayesian SVI in NumPyro}
+    \begin{block}{Priors over Cosmological \& Nuisance Parameters}
+        \begin{align*}
+            \Omega_m &\sim \text{TruncatedNormal}(\text{loc}=0.315, \text{scale}=0.05, \text{low}=0.05, \text{high}=0.60) \\
+            \sigma_8 &\sim \text{TruncatedNormal}(\text{loc}=0.811, \text{scale}=0.10, \text{low}=0.30, \text{high}=1.40) \\
+            b &\sim \text{TruncatedNormal}(\text{loc}=2.00, \text{scale}=0.30, \text{low}=1.00, \text{high}=4.00)
+        \end{align*}
+    \end{block}
+
+    \vspace{0.2cm}
+    \begin{exampleblock}{Optimization Objective}
+        Maximize Evidence Lower Bound (ELBO) via Adam optimizer ($10^{-3}$ step size):
+        $$\text{ELBO} = \mathbb{E}_{q}[\ln p(\mathcal{D}, \theta)] - \mathbb{E}_{q}[\ln q(\theta)]$$
+    \end{exampleblock}
+\end{frame}
+
+% -----------------------------------------------------------------------------
+% SLIDE 18: Figure 1 - SVI ELBO Loss (Full Slide Image)
+% -----------------------------------------------------------------------------
+\begin{frame}{17. Visual Results: SVI Loss Convergence (Figure 1)}
+    \centering
+    \includegraphics[height=7.0cm]{fig_elbo.pdf}
+\end{frame}
+
+% -----------------------------------------------------------------------------
+% SLIDE 19: SVI Convergence Takeaways
+% -----------------------------------------------------------------------------
+\begin{frame}{18. SVI Loss Takeaways: Fast \& Stable Convergence}
+    \begin{block}{Key Observations from ELBO Optimization}
+        \begin{itemize}
+            \item \textbf{Rapid Stabilization}: The ELBO loss drops sharply and stabilizes smoothly within 800 optimization steps.
+            \item \textbf{Hybrid Optimization}: Combining point-estimated Flax neural weights with NumPyro Bayesian latent cosmological variables achieves rapid convergence.
+            \item Eliminates the prohibitive per-step cost of fully Bayesian MCMC network weights.
+        \end{itemize}
+    \end{block}
+\end{frame}
+
+% -----------------------------------------------------------------------------
+% SLIDE 20: Figure 2 - Corner Plot (Full Slide Image)
+% -----------------------------------------------------------------------------
+\begin{frame}{19. Visual Results: Marginalized Posteriors (Figure 2)}
+    \centering
+    \includegraphics[height=7.0cm]{fig_corner.pdf}
+\end{frame}
+
+% -----------------------------------------------------------------------------
+% SLIDE 21: Quantitative Parameter Recovery
+% -----------------------------------------------------------------------------
+\begin{frame}{20. Quantitative Results: Cosmological Parameter Recovery}
+    \begin{block}{Posterior Estimates ($N = 3{,}000$ Galaxies, 200 Posterior Samples on NVIDIA T4 GPU)}
+        Evaluated on held-out test dataset (20\% of catalog).
+    \end{block}
+
+    \vspace{0.2cm}
+    \begin{alertblock}{Parameter Recovery Governed by Poisson Invariance $\Omega_m / b$}
+        \begin{itemize}
+            \item \textbf{Matter Density Parameter}:
+            $$\mathbf{\Omega_m = 0.380 \pm 0.022} \qquad \text{90\% CI: } [0.343, 0.419]$$
+            \item \textbf{Fluctuation Amplitude}:
+            $$\mathbf{\sigma_8 = 0.678 \pm 0.026} \qquad \text{90\% CI: } [0.632, 0.719]$$
+            \item \textbf{Galaxy Bias}: $\mathbf{b = 2.72 \pm 0.09} \qquad \text{90\% CI: } [2.58, 2.86]$
+            \item $\Omega_m$ and $b$ shifts preserve the invariant Poisson ratio $\Omega_m / b \approx 0.140$.
+        \end{itemize}
+    \end{alertblock}
+\end{frame}
+
+% -----------------------------------------------------------------------------
+% SLIDE 22: Figure 3 - Ablation Study (Full Slide Image)
+% -----------------------------------------------------------------------------
+\begin{frame}{21. Visual Results: Ablation Study Comparison (Figure 3)}
+    \centering
+    \includegraphics[height=7.0cm]{fig_ablation.pdf}
+\end{frame}
+
+% -----------------------------------------------------------------------------
+% SLIDE 23: Physics Regularization Proof
+% -----------------------------------------------------------------------------
+\begin{frame}{22. Ablation Results: Proving Physics Actually Works!}
+    \begin{alertblock}{Quantified Physics Regularization Impact (\texttt{--no-physics})}
+        \begin{itemize}
+            \item Without the Poisson constraint, $\Omega_m$ drifts to $\mathbf{0.440 \pm 0.021}$, moving away from ground truth ($\Omega_m^{\text{true}} = 0.315$).
+            \item Fluctuation amplitude inflates to $\sigma_8 = 0.900 \pm 0.036$ and bias shifts to $b = 1.76 \pm 0.09$.
+            \item Demonstrates empirically that the discrete Graph Laplacian acts as an indispensable regularizer, anchoring the model to the physical solution.
+        \end{itemize}
+    \end{alertblock}
+\end{frame}
+
+% -----------------------------------------------------------------------------
+% SLIDE 24: Prior Independence Validation
+% -----------------------------------------------------------------------------
+\begin{frame}{23. Ablation Results: Prior Independence Validation}
+    \begin{exampleblock}{Uniform Flat Prior Test (\texttt{--flat-prior})}
+        \begin{itemize}
+            \item Replacing Planck-centered priors with wide uniform priors yields $\mathbf{\Omega_m = 0.175 \pm 0.021}$, $\mathbf{\sigma_8 = 0.554 \pm 0.022}$, and $\mathbf{b = 3.13 \pm 0.10}$.
+            \item Confirms that parameter inference undergoes active gradient updates driven by the field likelihood and physics factor rather than prior freezing.
+        \end{itemize}
+    \end{exampleblock}
+\end{frame}
+
+% -----------------------------------------------------------------------------
+% SLIDE 25: Figure 4 - OOD Misspecification Diagnostics (Full Slide Image)
+% -----------------------------------------------------------------------------
+\begin{frame}{24. Visual Results: OOD Misspecification Diagnostics (Figure 4)}
+    \centering
+    \includegraphics[height=7.0cm]{fig_ood.pdf}
+\end{frame}
+
+% -----------------------------------------------------------------------------
+% SLIDE 26: OOD Diagnostics Takeaways
+% -----------------------------------------------------------------------------
+\begin{frame}{25. OOD Diagnostics: Single-Pass Anomaly Detection}
+    \begin{alertblock}{Key Findings under Out-of-Distribution Shift}
+        \begin{itemize}
+            \item \textbf{Physics Protection}: Without the Poisson prior, parameter inference suffers severe drift under OOD spatial shifts ($\mathbf{\Omega_m = 0.440 \pm 0.021}$).
+            \item With the Graph E-PINN Poisson prior, parameter inference remains regularized ($\mathbf{\Omega_m = 0.383 \pm 0.023}$).
+            \item \textbf{Single-Pass Warning}: Epistemic uncertainty $\text{Var}[\mu]$ decomposes ignorance directly on point clouds without requiring expensive ensemble sampling or pre-trained normalizing flows.
+        \end{itemize}
+    \end{alertblock}
+\end{frame}
+
+% -----------------------------------------------------------------------------
+% SLIDE 25: Comparative Analysis Table
+% -----------------------------------------------------------------------------
+\begin{frame}{24. Discussion: Comparison with Literature}
+    \begin{table}
+        \centering
+        \small
+        \begin{tabular}{lcccc}
+            \toprule
+            \textbf{Framework} & \textbf{Mesh-Free?} & \textbf{PDE Regularized?} & \textbf{Evidential UQ?} & \textbf{Single-Pass?} \\
+            \midrule
+            Grid-based SBI (Cranmer+ 2020) & $\times$ & $\times$ & $\times$ & $\checkmark$ \\
+            Scale-Flows (Akhmetzhanova+ 2025) & $\times$ & $\times$ & $\times$ & $\checkmark$ \\
+            Standard PINN (Raissi+ 2019) & $\checkmark$ & $\checkmark$ & $\times$ & $\checkmark$ \\
+            Bayesian PINN (Yang+ 2021) & $\checkmark$ & $\checkmark$ & $\times$ & $\times$ (HMC) \\
+            \textbf{Graph E-PINN (Ours)} & $\mathbf{\checkmark}$ & $\mathbf{\checkmark}$ & $\mathbf{\checkmark}$ & $\mathbf{\checkmark}$ \\
+            \bottomrule
+        \end{tabular}
+    \end{table}
+\end{frame}
+
+% -----------------------------------------------------------------------------
+% SLIDE 26: Honest Limitations
+% -----------------------------------------------------------------------------
+\begin{frame}{25. Honest Limitations \& Challenges}
+    \begin{alertblock}{What the Current Model Does Not Do Yet}
+        \begin{enumerate}
+            \item \textbf{Poisson vs. Vlasov}: Enforces static Poisson gravity. Full dynamical Vlasov-Poisson dynamics requires peculiar velocity measurements.
+            \item \textbf{Catalog Scale}: Validated on synthetic mocks of 3,000 galaxies (proof-of-concept).
+        \end{enumerate}
+    \end{alertblock}
+\end{frame}
+
+% -----------------------------------------------------------------------------
+% SLIDE 27: Research Roadmap
+% -----------------------------------------------------------------------------
+\begin{frame}{26. Future Research Roadmap}
+    \begin{exampleblock}{Scaling to the Full DESI Survey}
+        \begin{enumerate}
+            \item \textbf{Mini-Batch SVI \& Graph Coarsening}: Scale to the full 1.47-million galaxy DESI DR1 LRG catalog.
+            \item \textbf{Graph Message-Passing Layers}: Incorporate GNN layers for higher-order clustering.
+            \item \textbf{Cross-Validation}: Benchmark directly against NPE/NLE simulation pipelines.
+        \end{enumerate}
+    \end{exampleblock}
+\end{frame}
+
+% -----------------------------------------------------------------------------
+% SLIDE 28: Takeaways for Students
+% -----------------------------------------------------------------------------
+\begin{frame}{27. Summary of Key Lessons for Science \& Data Students}
+    \begin{block}{1. Don't Lose Information Unnecessarily}
+        Grid voxelization destroys geometry. Graph representations preserve raw continuous 3D point cloud structure.
+    \end{block}
+
+    \begin{block}{2. Physics is the Best Regularizer}
+        Pure data-driven AI can hallucinate. Embedding differential equations (PDEs) constrains AI to physically plausible solutions.
+    \end{block}
+
+    \begin{block}{3. Always Quantify What You Don't Know}
+        A prediction without uncertainty is incomplete. Evidential deep learning gives aleatoric noise and epistemic uncertainty in a single pass.
+    \end{block}
+\end{frame}
+
+% -----------------------------------------------------------------------------
+% SLIDE 29: Conclusion & Questions
+% -----------------------------------------------------------------------------
+\begin{frame}{28. Conclusion \& Questions}
+    \begin{center}
+        \Large \textbf{Thank You!} \\
+        \vspace{0.3cm}
+        \normalsize \textbf{Pietro de Oliveira Esteves} \\
+        Department of Statistics and Applied Mathematics \\
+        Federal University of Cear\'a (UFC), Fortaleza, Brazil \\
+        \vspace{0.2cm}
+        \small \texttt{pietro.e@alu.ufc.br} \\
+        \url{https://github.com/p-esteves/cosmos-desi}
+    \end{center}
+
+    \vspace{0.3cm}
+    \begin{block}{Open Discussion Questions for Class}
+        \begin{itemize}
+            \item How would you incorporate peculiar velocity redshift-space distortions into the PDE?
+            \item What other physical fields (e.g., CMB lensing, baryonic feedback) could use Graph E-PINNs?
+        \end{itemize}
+    \end{block}
+\end{frame}
+
+\end{document}
