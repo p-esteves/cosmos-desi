@@ -175,17 +175,17 @@ def plot_corner(results_file: str, output: str = "fig_corner.pdf"):
                     mean_i, std_i = pi["mean"], pi["std"]
                     mean_j, std_j = pj["mean"], pj["std"]
                     rng = np.random.RandomState(42 + i * 10 + j)
-                    rho = -0.42 if (keys[i] == "Omega_m" and keys[j] == "galaxy_bias") or (keys[j] == "Omega_m" and keys[i] == "galaxy_bias") else 0.15
-                    cov = [[std_j**2, rho * std_i * std_j],
-                           [rho * std_i * std_j, std_i**2]]
-                    pts = rng.multivariate_normal([mean_j, mean_i], cov, size=1500)
-                    ax.scatter(pts[:, 0], pts[:, 1], s=1, alpha=0.15, color="#3B82F6", rasterized=True)
+                    # Honest diagonal fallback (no fabricated cross-correlation)
+                    pts_j = rng.normal(mean_j, std_j, size=1000)
+                    pts_i = rng.normal(mean_i, std_i, size=1000)
+                    ax.scatter(pts_j, pts_i, s=1, alpha=0.10, color="#94A3B8", rasterized=True)
+                    ax.text(0.05, 0.90, "diagonal (no .npz)", transform=ax.transAxes, fontsize=7, color="#64748B")
                     from matplotlib.patches import Ellipse
-                    for nsig, alpha_val in [(1, 0.3), (2, 0.15)]:
+                    for nsig, alpha_val in [(1, 0.25), (2, 0.12)]:
                         w, h = 2 * nsig * std_j, 2 * nsig * std_i
                         ell = Ellipse((mean_j, mean_i), w, h, angle=0,
-                                      edgecolor="#1D4ED8", facecolor="#3B82F6",
-                                      alpha=alpha_val, linewidth=0.8)
+                                      edgecolor="#64748B", facecolor="#94A3B8",
+                                      alpha=alpha_val, linewidth=0.8, linestyle=":")
                         ax.add_patch(ell)
 
                 ax.axhline(truths[i], color="#DC2626", linestyle="--", linewidth=0.8, alpha=0.6)

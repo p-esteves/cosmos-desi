@@ -33,6 +33,21 @@ from model_physics import (
 )
 
 
+def growth_factor(omega_m: float, z: float) -> float:
+    """Analytical linear growth factor D(z) for flat LCDM (Carroll et al. 1992).
+
+    Normalized such that D(z=0) = 1.0.
+    """
+    if z <= 0.0:
+        return 1.0
+    a = 1.0 / (1.0 + z)
+    def g(om):
+        lam = 1.0 - om
+        return 2.5 * om / (om**(4.0 / 7.0) - lam + (1.0 + om / 2.0) * (1.0 + lam / 70.0))
+    om_z = omega_m * (1.0 + z)**3 / (omega_m * (1.0 + z)**3 + (1.0 - omega_m))
+    return float(a * g(om_z) / g(omega_m))
+
+
 # Definição do Modelo Generativo NumPyro
 
 def bayesian_epinn_model(
@@ -53,6 +68,7 @@ def bayesian_epinn_model(
     H_conf: float = 1.0,
     use_flat_prior: bool = False,
     use_physics: bool = True,
+    z_mean: float = 0.0,
 ):
     """
     Modelo generativo Bayesiano com restrição discreta de Poisson via Laplaciano de Grafo kNN.
@@ -92,6 +108,9 @@ def bayesian_epinn_model(
                 low=1.0, high=4.0,
             ),
         )
+
+    # Razão degenerada diretamente ancorada pelo operador de Poisson
+    omega_m_over_b = numpyro.deterministic("Omega_m_over_b", omega_m / galaxy_bias)
 
     # Rede Neural (pesos Flax otimizados via SVI Adam)
     net = flax_module(
@@ -162,7 +181,7 @@ def bayesian_epinn_model(
 
     # Constraint on fluctuation amplitude: std(delta_g) ≈ b * sigma_8 * D(z)
     if delta_obs is not None:
-        D_growth = 0.5  # Growth factor at fiducial z ~ 0.7 for DESI LRGs
+        D_growth = 1.0 if z_mean <= 0.0 else growth_factor(omega_m_prior_mean, z_mean)
         expected_sigma_g = galaxy_bias * sigma_8 * D_growth
         observed_sigma_g = jnp.std(delta_obs)
         numpyro.sample(

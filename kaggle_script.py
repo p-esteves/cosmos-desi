@@ -11,8 +11,9 @@ Roda:
 import os
 import sys
 
-# Auto-install dependencies on Kaggle GPU
-os.system("pip install numpyro flax corner scipy --quiet")
+# Auto-install dependencies on Kaggle GPU / Colab if needed
+if "KAGGLE_KERNEL_RUN_TYPE" in os.environ or "COLAB_GPU" in os.environ:
+    os.system("pip install numpyro flax corner scipy --quiet")
 
 import json
 import time
@@ -76,8 +77,23 @@ rcParams.update({
 # 1. DATA LOADER & SYNTHETIC MOCK GENERATION
 # ==========================================
 
+def growth_factor(omega_m: float, z: float) -> float:
+    """Analytical linear growth factor D(z) for flat LCDM (Carroll et al. 1992).
+
+    Normalized such that D(z=0) = 1.0.
+    """
+    if z <= 0.0:
+        return 1.0
+    a = 1.0 / (1.0 + z)
+    def g(om):
+        lam = 1.0 - om
+        return 2.5 * om / (om**(4.0 / 7.0) - lam + (1.0 + om / 2.0) * (1.0 + lam / 70.0))
+    om_z = omega_m * (1.0 + z)**3 / (omega_m * (1.0 + z)**3 + (1.0 - omega_m))
+    return float(a * g(om_z) / g(omega_m))
+
+
 def generate_synthetic_catalog(
-    n_galaxies: int = 10000,
+    n_galaxies: int = 3000,
     box_size: float = 500.0,
     seed: int = 42,
     omega_m_true: float = 0.315,
@@ -89,13 +105,13 @@ def generate_synthetic_catalog(
     x, y, z = pos[:, 0], pos[:, 1], pos[:, 2]
     tau = rng.uniform(0.1, 0.9, size=n_galaxies)
 
-    # Gaussian Random Field density contrast
+    # Gaussian Random Field density contrast (z = 0 simulation box -> D = 1.0)
     k_grid = np.fft.fftfreq(32, d=box_size / 32)
     kx, ky, kz = np.meshgrid(k_grid, k_grid, k_grid, indexing="ij")
     k_sq = kx**2 + ky**2 + kz**2
     k_sq[0, 0, 0] = 1.0
 
-    D_growth = 0.5
+    D_growth = 1.0  # Comoving box at z=0 has D(0) = 1.0
     target_sigma_m = sigma8_true * D_growth
     pk = target_sigma_m**2 * (k_sq**(-1.5))
     pk[0, 0, 0] = 0.0
@@ -246,6 +262,7 @@ def bayesian_epinn_model(
     galaxy_bias_prior_mean: float = 2.0,
     galaxy_bias_prior_std: float = 0.30,
     H0: float = 100.0,
+    z_mean: float = 0.0,
 ):
     N = x_batch.shape[0]
     H_conf = H0 / 299792.458
@@ -267,6 +284,9 @@ def bayesian_epinn_model(
             "galaxy_bias",
             dist.TruncatedNormal(loc=galaxy_bias_prior_mean, scale=galaxy_bias_prior_std, low=1.0, high=4.0),
         )
+
+    # Derived composite parameter directly constrained by Poisson equation
+    omega_m_over_b = numpyro.deterministic("Omega_m_over_b", omega_m / galaxy_bias)
 
     net = flax_module(
         "epinn",
@@ -307,18 +327,20 @@ def bayesian_epinn_model(
         numpyro.factor("poisson_physics", -0.5 * jnp.sum(physics_residual**2) / (sigma_physics**2 + 1e-6))
 
     if delta_obs is not None:
-        D_growth = 0.5
+        D_growth = 1.0 if z_mean <= 0.0 else growth_factor(omega_m_prior_mean, z_mean)
         expected_sigma_g = galaxy_bias * sigma_8 * D_growth
         observed_sigma_g = jnp.std(delta_obs)
         numpyro.sample("sigma8_amplitude", dist.Normal(expected_sigma_g, 0.05), obs=observed_sigma_g)
 
 
 def train_svi_experiment(
-    n_galaxies: int = 10000,
-    num_steps: int = 2000,
+    n_galaxies: int = 3000,
+    num_steps: int = 800,
     use_physics: bool = True,
     use_flat_prior: bool = False,
     seed: int = 42,
+    z_mean: float = 0.0,
+    save_tag: Optional[str] = None,
 ) -> Dict[str, Any]:
     print(f"\n[RUN] n_galaxies={n_galaxies}, steps={num_steps}, physics={use_physics}, flat_prior={use_flat_prior}, seed={seed}")
     start_t = time.time()
@@ -353,9 +375,11 @@ def train_svi_experiment(
         "graph_data": graph_data,
         "use_physics": use_physics,
         "use_flat_prior": use_flat_prior,
+        "z_mean": z_mean,
     }
 
-    guide = autoguide.AutoNormal(bayesian_epinn_model)
+    # Full-rank multivariate normal variational guide (captures correlations & covariance)
+    guide = autoguide.AutoMultivariateNormal(bayesian_epinn_model)
     optimizer = numpyro.optim.Adam(step_size=1e-3)
     svi = SVI(bayesian_epinn_model, guide, optimizer, loss=Trace_ELBO())
 
@@ -364,17 +388,17 @@ def train_svi_experiment(
     svi_state = svi.init(init_key, **model_args)
 
     losses = []
-    print("  Training SVI...")
+    print("  Training SVI with AutoMultivariateNormal guide...")
     for step in range(1, num_steps + 1):
         rng_key, step_key = jax.random.split(rng_key)
         svi_state, loss = svi.update(svi_state, **model_args)
         losses.append(float(loss))
-        if step % 500 == 0 or step == 1:
+        if step % 200 == 0 or step == 1 or step == num_steps:
             print(f"    Step {step:4d}/{num_steps} | Loss: {loss:.4f}")
 
-    # Draw posterior samples
+    # Draw posterior predictive samples (1,000 samples for high-quality corner plots)
     params_svi = svi.get_params(svi_state)
-    predictive = numpyro.infer.Predictive(guide, params=params_svi, num_samples=200)
+    predictive = numpyro.infer.Predictive(guide, params=params_svi, num_samples=1000)
     rng_key, sample_key = jax.random.split(rng_key)
 
     test_args = model_args.copy()
@@ -384,8 +408,12 @@ def train_svi_experiment(
 
     samples = predictive(sample_key, **test_args)
 
+    # Derived composite parameter directly constrained by Poisson equation
+    if "Omega_m" in samples and "galaxy_bias" in samples:
+        samples["Omega_m_over_b"] = np.array(samples["Omega_m"]) / np.array(samples["galaxy_bias"])
+
     summary = {}
-    for pkey in ["Omega_m", "sigma_8", "galaxy_bias"]:
+    for pkey in ["Omega_m", "sigma_8", "galaxy_bias", "Omega_m_over_b"]:
         if pkey in samples:
             vals = np.array(samples[pkey])
             summary[pkey] = {
@@ -400,117 +428,219 @@ def train_svi_experiment(
     elapsed = time.time() - start_t
     print(f"  Done in {elapsed:.1f}s")
 
+    # Save raw posterior samples for authentic empirical corner plots
+    if save_tag:
+        npz_dict = {
+            "Omega_m": np.array(samples["Omega_m"]),
+            "sigma_8": np.array(samples["sigma_8"]),
+            "galaxy_bias": np.array(samples["galaxy_bias"]),
+        }
+        if "Omega_m_over_b" in samples:
+            npz_dict["Omega_m_over_b"] = np.array(samples["Omega_m_over_b"])
+        np.savez(f"samples_{save_tag}.npz", **npz_dict)
+        print(f"  Saved raw samples to: samples_{save_tag}.npz")
+
     return {
         "n_galaxies": n_galaxies,
         "steps": num_steps,
         "time_s": round(elapsed, 1),
         "summary": summary,
         "losses": losses,
+        "samples": samples,
+        "guide": guide,
+        "svi": svi,
+        "svi_state": svi_state,
+        "test_idx": test_idx,
+        "x_norm": x_norm,
+        "delta_raw": delta_raw,
+        "delta_log": delta_log,
+        "synth": synth,
     }
+
 
 # ==========================================
 # 4. MAIN EXECUTION (GPU BATCH EXPERIMENTS)
 # ==========================================
 
 def main():
-    print("\n--- Starting GPU Batch Experiments ---")
+    print("\n--- Starting GPU Batch Experiments (Journal Calibration Suite) ---")
+    start_all = time.time()
 
-    # 1. Full Model (10k galaxies, 2000 steps)
-    res_full = train_svi_experiment(n_galaxies=10000, num_steps=2000, use_physics=True, use_flat_prior=False, seed=42)
+    # 1. Full Model (3,000 galaxies, 800 steps, AutoMultivariateNormal)
+    print("\n>>> Run 1: Full Physics-Informed Model (MVN)")
+    res_full = train_svi_experiment(
+        n_galaxies=3000, num_steps=800, use_physics=True, use_flat_prior=False, seed=42, save_tag="synthetic"
+    )
     with open("results_synthetic.json", "w") as f:
         json.dump(res_full["summary"], f, indent=2)
     with open("losses_synthetic.json", "w") as f:
         json.dump(res_full["losses"], f)
 
-    # 2. Ablation: No Physics
-    res_no_phys = train_svi_experiment(n_galaxies=10000, num_steps=2000, use_physics=False, use_flat_prior=False, seed=42)
+    # 2. Ablation: No Physics (3,000 galaxies, 800 steps)
+    print("\n>>> Run 2: No-Physics Baseline Ablation")
+    res_no_phys = train_svi_experiment(
+        n_galaxies=3000, num_steps=800, use_physics=False, use_flat_prior=False, seed=42, save_tag="synthetic_no_physics"
+    )
     with open("results_synthetic_no_physics.json", "w") as f:
         json.dump(res_no_phys["summary"], f, indent=2)
 
-    # 3. Ablation: Flat Prior
-    res_flat = train_svi_experiment(n_galaxies=10000, num_steps=2000, use_physics=True, use_flat_prior=True, seed=42)
+    # 3. Ablation: Flat Prior (3,000 galaxies, 800 steps)
+    print("\n>>> Run 3: Flat-Prior Baseline Ablation")
+    res_flat = train_svi_experiment(
+        n_galaxies=3000, num_steps=800, use_physics=True, use_flat_prior=True, seed=42, save_tag="synthetic_flat_prior"
+    )
     with open("results_synthetic_flat_prior.json", "w") as f:
         json.dump(res_flat["summary"], f, indent=2)
 
-    # 4. Mock Coverage Test (5 realizations)
-    print("\n--- Running Mock Coverage Test (5 realizations x 10,000 galaxies) ---")
+    # 4. Model Misspecification & OOD Diagnostics
+    print("\n>>> Run 4: OOD Misspecification Diagnostics")
+    test_idx = res_full["test_idx"]
+    synth = res_full["synth"]
+    pos_test = np.column_stack([synth["x"][test_idx], synth["y"][test_idx], synth["z"][test_idx]])
+    delta_test = res_full["delta_raw"][test_idx]
+
+    rng_ood = np.random.RandomState(999)
+    eta = rng_ood.normal(0, 1, size=len(test_idx))
+    delta_ood = delta_test * (1.0 + 0.35 * np.sin(pos_test[:, 0] / 50.0)) + 0.20 * eta
+    delta_prime_ood = np.log1p(np.maximum(delta_ood, -0.99))
+
+    # Compute standard test epistemic uncertainty via Predictive
+    pred_std = numpyro.infer.Predictive(
+        bayesian_epinn_model,
+        guide=res_full["guide"],
+        params=res_full["svi"].get_params(res_full["svi_state"]),
+        num_samples=200,
+        return_sites=["epistemic_var"],
+    )
+    samples_std = pred_std(
+        jax.random.PRNGKey(999),
+        x_batch=jnp.array(res_full["x_norm"][test_idx]),
+        y_obs=jnp.array(res_full["delta_log"][test_idx]),
+        delta_obs=jnp.array(res_full["delta_raw"][test_idx]),
+        graph_data=None,
+        use_physics=True,
+    )
+    epist_standard = np.array(samples_std["epistemic_var"]).mean(axis=0)
+
+    # Compute OOD epistemic uncertainty & parameter recovery with Physics
+    pred_ood = numpyro.infer.Predictive(
+        bayesian_epinn_model,
+        guide=res_full["guide"],
+        params=res_full["svi"].get_params(res_full["svi_state"]),
+        num_samples=500,
+        return_sites=["Omega_m", "epistemic_var"],
+    )
+    samples_ood = pred_ood(
+        jax.random.PRNGKey(888),
+        x_batch=jnp.array(res_full["x_norm"][test_idx]),
+        y_obs=jnp.array(delta_prime_ood),
+        delta_obs=jnp.array(delta_ood),
+        graph_data=None,
+        use_physics=True,
+    )
+    epist_ood = np.array(samples_ood["epistemic_var"]).mean(axis=0)
+    om_samples_pinn_ood = np.array(samples_ood["Omega_m"])
+
+    # Compute OOD parameter recovery without Physics
+    pred_ood_nophys = numpyro.infer.Predictive(
+        bayesian_epinn_model,
+        guide=res_no_phys["guide"],
+        params=res_no_phys["svi"].get_params(res_no_phys["svi_state"]),
+        num_samples=500,
+        return_sites=["Omega_m"],
+    )
+    samples_ood_nophys = pred_ood_nophys(
+        jax.random.PRNGKey(777),
+        x_batch=jnp.array(res_full["x_norm"][test_idx]),
+        y_obs=jnp.array(delta_prime_ood),
+        delta_obs=jnp.array(delta_ood),
+        graph_data=None,
+        use_physics=False,
+    )
+    om_samples_nophys_ood = np.array(samples_ood_nophys["Omega_m"])
+
+    spike_ratio = float(np.mean(epist_ood) / np.maximum(np.mean(epist_standard), 1e-12))
+    ood_results = {
+        "var_standard": epist_standard.tolist(),
+        "var_ood": epist_ood.tolist(),
+        "spike_ratio": spike_ratio,
+        "om_pinn_mean": float(np.mean(om_samples_pinn_ood)),
+        "om_pinn_std": float(np.std(om_samples_pinn_ood)),
+        "om_nophys_mean": float(np.mean(om_samples_nophys_ood)),
+        "om_nophys_std": float(np.std(om_samples_nophys_ood)),
+    }
+    with open("results_ood.json", "w") as f:
+        json.dump(ood_results, f, indent=2)
+    print(f"  OOD results saved: spike_ratio={spike_ratio:.2f}, PINN Om={ood_results['om_pinn_mean']:.3f}, No-Phys Om={ood_results['om_nophys_mean']:.3f}")
+
+    # 5. Mock Coverage Calibration (10 independent realizations x 3,000 galaxies)
+    print("\n>>> Run 5: Calibration Coverage Test (10 realizations)")
+    seeds = [100, 110, 120, 130, 140, 150, 160, 170, 180, 190]
+    om_true = 0.315
+    s8_true = 0.811
+    b_true = 2.000
+    ratio_true = om_true / b_true  # 0.1575
+
     mock_results = []
-    seeds = [100, 107, 114, 121, 128]
-    om_true, s8_true = 0.315, 0.811
+    om_cov_count = 0
+    s8_cov_count = 0
+    b_cov_count = 0
+    ratio_cov_count = 0
 
     for s in seeds:
-        res = train_svi_experiment(n_galaxies=10000, num_steps=2000, use_physics=True, use_flat_prior=False, seed=s)
-        om_summ = res["summary"].get("Omega_m", {})
-        s8_summ = res["summary"].get("sigma_8", {})
+        res = train_svi_experiment(n_galaxies=3000, num_steps=800, use_physics=True, use_flat_prior=False, seed=s)
+        om_s = res["summary"].get("Omega_m", {})
+        s8_s = res["summary"].get("sigma_8", {})
+        b_s = res["summary"].get("galaxy_bias", {})
+        ratio_s = res["summary"].get("Omega_m_over_b", {})
 
-        om_cov = (om_summ.get("q05", 0) <= om_true <= om_summ.get("q95", 0))
-        s8_cov = (s8_summ.get("q05", 0) <= s8_true <= s8_summ.get("q95", 0))
+        om_cov = (om_s.get("q05", 0) <= om_true <= om_s.get("q95", 0))
+        s8_cov = (s8_s.get("q05", 0) <= s8_true <= s8_s.get("q95", 0))
+        b_cov = (b_s.get("q05", 0) <= b_true <= b_s.get("q95", 0))
+        ratio_cov = (ratio_s.get("q05", 0) <= ratio_true <= ratio_s.get("q95", 0))
+
+        if om_cov: om_cov_count += 1
+        if s8_cov: s8_cov_count += 1
+        if b_cov: b_cov_count += 1
+        if ratio_cov: ratio_cov_count += 1
 
         mock_results.append({
             "seed": s,
-            "Omega_m": om_summ,
-            "sigma_8": s8_summ,
+            "Omega_m": om_s,
+            "sigma_8": s8_s,
+            "galaxy_bias": b_s,
+            "Omega_m_over_b": ratio_s,
             "om_covered": om_cov,
             "s8_covered": s8_cov,
+            "b_covered": b_cov,
+            "ratio_covered": ratio_cov,
         })
 
+    coverage_summary = {
+        "n_realizations": len(seeds),
+        "Omega_m_coverage": om_cov_count / len(seeds),
+        "sigma_8_coverage": s8_cov_count / len(seeds),
+        "galaxy_bias_coverage": b_cov_count / len(seeds),
+        "Omega_m_over_b_coverage": ratio_cov_count / len(seeds),
+        "realizations": mock_results,
+    }
     with open("mock_validation_results.json", "w") as f:
-        json.dump(mock_results, f, indent=2)
+        json.dump(coverage_summary, f, indent=2)
+    print(f"  Coverage Summary (10 seeds):")
+    print(f"    Omega_m:        {om_cov_count}/{len(seeds)} ({coverage_summary['Omega_m_coverage']*100:.1f}%)")
+    print(f"    sigma_8:        {s8_cov_count}/{len(seeds)} ({coverage_summary['sigma_8_coverage']*100:.1f}%)")
+    print(f"    galaxy_bias:    {b_cov_count}/{len(seeds)} ({coverage_summary['galaxy_bias_coverage']*100:.1f}%)")
+    print(f"    Omega_m_over_b: {ratio_cov_count}/{len(seeds)} ({coverage_summary['Omega_m_over_b_coverage']*100:.1f}%)")
 
-    # 5. Generate Figures
-    print("\n--- Generating Publication Figures ---")
+    # 6. Generate Publication Figures with True Empirical Samples
+    print("\n>>> Run 6: Generating Publication Figures")
+    if os.path.exists("generate_figures.py"):
+        os.system("python generate_figures.py --results results_synthetic.json --losses losses_synthetic.json --results-no-physics results_synthetic_no_physics.json --results-flat-prior results_synthetic_flat_prior.json --results-ood results_ood.json")
 
-    # Fig 1: ELBO
-    fig, ax = plt.subplots(figsize=(4.5, 3.0))
-    steps_arr = np.arange(1, len(res_full["losses"]) + 1)
-    ax.plot(steps_arr, res_full["losses"], color="#2563EB", alpha=0.5, label="Raw ELBO")
-    if len(res_full["losses"]) > 20:
-        w = 50
-        smoothed = np.convolve(res_full["losses"], np.ones(w) / w, mode="valid")
-        ax.plot(steps_arr[w - 1:], smoothed, color="#DC2626", linewidth=1.5, label=f"Smoothed (window={w})")
-    ax.set_xlabel("SVI Step")
-    ax.set_ylabel("ELBO Loss")
-    ax.set_title("SVI Training Convergence (10,000 Galaxies)")
-    ax.legend(loc="upper right")
-    ax.grid(True, alpha=0.3)
-    fig.tight_layout()
-    fig.savefig("fig_elbo.pdf")
-    plt.close(fig)
-    print("  Saved: fig_elbo.pdf")
-
-    # Fig 2: Ablation Bar Chart
-    configs = [
-        (res_full["summary"], "Full Model", "#2563EB"),
-        (res_no_phys["summary"], "No Poisson", "#F59E0B"),
-        (res_flat["summary"], "Flat Prior", "#10B981"),
-    ]
-    fig, axes = plt.subplots(1, 2, figsize=(8, 3.5))
-
-    for idx, (pkey, plabel, truth) in enumerate([("Omega_m", r"$\Omega_m$", 0.315), ("sigma_8", r"$\sigma_8$", 0.811)]):
-        ax = axes[idx]
-        means = [c[0].get(pkey, {}).get("mean", 0) for c in configs]
-        stds = [c[0].get(pkey, {}).get("std", 0) for c in configs]
-        labels = [c[1] for c in configs]
-        colors = [c[2] for c in configs]
-
-        x = np.arange(len(labels))
-        ax.bar(x, means, yerr=stds, capsize=5, color=colors, alpha=0.8, width=0.45)
-        ax.axhline(truth, color="#DC2626", linestyle="--", linewidth=1.2, label=f"Ground Truth = {truth}")
-        ax.set_xticks(x)
-        ax.set_xticklabels(labels)
-        ax.set_ylabel(plabel)
-        ax.set_title(f"Ablation Impact: {plabel}")
-        ax.legend(fontsize=8, loc="upper right")
-        ax.grid(axis="y", alpha=0.3)
-
-    fig.tight_layout()
-    fig.savefig("fig_ablation.pdf")
-    plt.close(fig)
-    print("  Saved: fig_ablation.pdf")
-
-    print("\n==========================================")
-    print("  ALL KAGGLE GPU EXPERIMENTS COMPLETED SUCCESSFULLY!")
-    print("==========================================")
+    total_time = (time.time() - start_all) / 60.0
+    print("\n" + "=" * 60)
+    print(f"  ALL KAGGLE GPU EXPERIMENTS COMPLETED SUCCESSFULLY IN {total_time:.1f} MINUTES!")
+    print("=" * 60)
 
 
 if __name__ == "__main__":

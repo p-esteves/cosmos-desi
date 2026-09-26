@@ -377,12 +377,12 @@
 % -----------------------------------------------------------------------------
 % SLIDE 26: OOD Diagnostics Takeaways
 % -----------------------------------------------------------------------------
-\begin{frame}{25. OOD Diagnostics: Single-Pass Anomaly Detection}
-    \begin{alertblock}{Key Findings under Out-of-Distribution Shift}
+\begin{frame}{25. OOD Diagnostics: Parameter-Level Protection}
+    \begin{alertblock}{Key Findings under Out-of-Distribution Spatial Shift}
         \begin{itemize}
-            \item \textbf{Physics Protection}: Without the Poisson prior, parameter inference suffers severe drift under OOD spatial shifts ($\mathbf{\Omega_m = 0.440 \pm 0.021}$).
-            \item With the Graph E-PINN Poisson prior, parameter inference remains regularized ($\mathbf{\Omega_m = 0.383 \pm 0.023}$).
-            \item \textbf{Single-Pass Warning}: Epistemic uncertainty $\text{Var}[\mu]$ decomposes ignorance directly on point clouds without requiring expensive ensemble sampling or pre-trained normalizing flows.
+            \item \textbf{Physics Protection Confirmed}: Without the Poisson prior, $\Omega_m$ drifts to $\mathbf{0.440 \pm 0.021}$ under OOD corruption. With Graph E-PINN, inference stays regularized at $\mathbf{0.383 \pm 0.023}$.
+            \item \textbf{Evidential Epistemic Variance}: At current proof-of-concept scale ($N = 3{,}000$), global $\text{Var}[\mu]$ did not exhibit a significant spike (ratio $\approx 1.0\times$). Stronger perturbations or larger catalogs are needed to fully activate this diagnostic.
+            \item \textbf{Takeaway}: The \textit{parameter-level} protection via the discrete Laplacian is the primary robust OOD diagnostic at this scale.
         \end{itemize}
     \end{alertblock}
 \end{frame}
