@@ -265,7 +265,9 @@ def bayesian_epinn_model(
     z_mean: float = 0.0,
 ):
     N = x_batch.shape[0]
-    H_conf = H0 / 299792.458
+    # Adimensional units: H_conf = 1.0 ensures Poisson source term has O(1) magnitude
+    # (previously H0/c ≈ 3.3e-4, making source term ~1e-8 and numerically irrelevant)
+    H_conf = 1.0
 
     if use_flat_prior:
         omega_m = numpyro.sample("Omega_m", dist.Uniform(0.05, 0.60))
@@ -330,7 +332,7 @@ def bayesian_epinn_model(
         D_growth = 1.0 if z_mean <= 0.0 else growth_factor(omega_m_prior_mean, z_mean)
         expected_sigma_g = galaxy_bias * sigma_8 * D_growth
         observed_sigma_g = jnp.std(delta_obs)
-        numpyro.sample("sigma8_amplitude", dist.Normal(expected_sigma_g, 0.05), obs=observed_sigma_g)
+        numpyro.sample("sigma8_amplitude", dist.Normal(expected_sigma_g, 0.30), obs=observed_sigma_g)
 
 
 def train_svi_experiment(
