@@ -21,6 +21,7 @@ scipy>=1.14.0
 numpy>=1.26
 matplotlib>=3.8
 corner>=2.2
+pyyaml>=6.0
 
 # For CPU-only environments (uncomment and comment out cuda line):
 # jax>=0.4.30
