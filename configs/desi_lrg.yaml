@@ -1,0 +1,49 @@
+# DESI DR1 LRG NGC Observational Configuration
+data:
+  mode: "desi"
+  tracer: "LRG_NGC"
+  fits_path: "data/LRG_NGC_clustering.dat.fits"
+  max_rows: 5000
+  z_min: 0.4
+  z_max: 1.1
+  seed: 42
+  k_neighbors: 16
+  train_split: 0.8
+
+network:
+  hidden_dims: [128, 128]
+  num_fourier: 128
+  fourier_sigma: 10.0
+
+physics:
+  use_physics: true
+  H_conf: 1.0
+
+priors:
+  use_flat_prior: false
+  omega_m:
+    mean: 0.315
+    std: 0.05
+    min: 0.05
+    max: 0.60
+  sigma_8:
+    mean: 0.811
+    std: 0.10
+    min: 0.30
+    max: 1.40
+  galaxy_bias:
+    mean: 2.00
+    std: 0.30
+    min: 1.00
+    max: 4.00
+
+training:
+  steps: 800
+  learning_rate: 0.001
+  guide: "automvn"
+  num_posterior_samples: 1000
+  progress_bar: true
+
+output:
+  tag: "desi_lrg"
+  output_dir: "."
