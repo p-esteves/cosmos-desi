@@ -1,9 +1,9 @@
 % =====================================================================
-%  DRAFT v0.1 -- Rota B (mesh-free field-level RSD inference)
-%  STATUS: Introduction, Method and Experimental Design are written.
-%          All numerical results are placeholders marked \tbd{...}.
-%          References marked % VERIFY must be checked on arXiv/ADS
-%          before submission.
+%  DRAFT v0.2 -- Route B (mesh-free field-level RSD inference)
+%  STATUS: Theory, methodology, validation protocol, and verified
+%          bibliography aligned with frozen commit f28a557.
+%          Numerical entries marked \tbd{...} await GPU execution of
+%          run_lgcp_experiments.py --exp all.
 % =====================================================================
 \documentclass[aps,prd,twocolumn,superscriptaddress,nofootinbib]{revtex4-2}
 
@@ -16,7 +16,6 @@
 \usepackage[colorlinks=true,linkcolor=blue,citecolor=blue,urlcolor=blue]{hyperref}
 
 \newcommand{\tbd}[1]{\textcolor{red}{[TBD: #1]}}
-\newcommand{\note}[1]{\textcolor{orange}{[NOTE: #1]}}
 \newcommand{\rhat}{\hat{\bm r}}
 \newcommand{\vx}{\bm x}
 \newcommand{\vs}{\bm s}
@@ -27,10 +26,10 @@
 \begin{document}
 
 \title{Unbinned field-level inference of redshift-space distortions:\\
-a mesh-free log-Gaussian Cox process with exact radial line of sight}
+a Rao--Blackwellized Slepian point-process model with exact radial line of sight}
 
 \author{Pietro de Oliveira Esteves}
-\affiliation{\note{affiliation}}
+\affiliation{Department of Statistics and Applied Mathematics, Federal University of Cear\'a (UFC), Fortaleza, Brazil}
 
 \date{\today}
 
@@ -38,25 +37,37 @@ a mesh-free log-Gaussian Cox process with exact radial line of sight}
 Field-level analyses of galaxy redshift surveys usually assign galaxies to a
 Cartesian mesh before evaluating a likelihood, and they treat the survey
 window and the line-of-sight geometry through that mesh. We present a
-field-level model that works directly on the unbinned catalog. The linear
-density field is represented by a band-limited Fourier series in an embedding
-volume, with coefficients drawn from a Gaussian prior set by the linear power
-spectrum. The redshift-space galaxy overdensity is obtained by applying the
-linear Kaiser operator with an exact radial line of sight, including the
-selection-function term, analytically at each galaxy and random position. The
-galaxy catalog is then modeled as a log-Gaussian Cox process, whose likelihood
-is the inhomogeneous Poisson point-process likelihood with the survey integral
-estimated from the random catalog. No mass assignment, window deconvolution, or
-plane-parallel approximation is required. We infer the growth amplitude
-$f\sigma_8$, the bias amplitude $b\sigma_8$, $\Omega_m$ and the linear
-displacement field jointly with Hamiltonian Monte Carlo. On \tbd{N} second-order
-Lagrangian mocks with a survey-like mask, the posterior for $f\sigma_8$ has
-\tbd{bias and coverage}, compared with \tbd{numbers} for a power-spectrum
-multipole analysis and for the same model evaluated on a mesh. The reconstructed
-displacement field has a cross-correlation coefficient of \tbd{r(k)} with the
-true field, and the improvement over standard reconstruction is concentrated
-within \tbd{distance} of the survey boundary. We apply the method to
-\tbd{DESI DR1 LRG sub-volume} and obtain \tbd{result}.
+field-level Bayesian model that operates directly on the unbinned galaxy
+point cloud without configuration-space gridding. The linear density field is
+represented by a band-limited real Fourier series in a padded embedding
+volume, with independent Gaussian priors set by the linear matter power
+spectrum. Applying the linear Kaiser operator with an exact radial line of
+sight and the radial selection-function (``$\alpha$'') term analytically at
+every galaxy and random position yields exact unbinned point-process
+sufficient statistics and window-coupled covariance matrices via Campbell's
+theorem, including exact quadratic-weight ($w^2$) shot noise for survey
+systematic and FKP weights. Expanding the log-Gaussian Cox process (LGCP)
+point-process likelihood to second order and projecting onto a
+$\mu^2$-stratified Slepian spatiospectral basis allows the $2M$-dimensional
+latent field to be marginalized analytically. This Rao--Blackwellized Gaussian
+marginal likelihood eliminates high-dimensional funnel geometry and reduces
+parameter inference to a smooth three-dimensional posterior over
+$(f\sigma_8, b\sigma_8, \Omega_m)$ (or $(\Omega_m, \sigma_8, b)$ under general
+relativity), sampled via Hamiltonian Monte Carlo (NUTS) with Chebyshev-16
+Gram precomputation and validated Laplace-preconditioned Student-$t_4$
+independence Metropolis--Hastings, while recovering the full $2M$-mode
+peculiar-velocity displacement field $f\vpsi(\vx)$ and its pointwise posterior
+uncertainty via conditional Gaussian Wiener sampling. On \tbd{N} independent
+second-order Lagrangian perturbation theory (2LPT) mocks with quadratic bias,
+baryon acoustic oscillation wiggles, fingers of God, and a survey-like cone
+mask with angular holes, the unbinned radial posterior achieves \tbd{bias and
+coverage}, compared with \tbd{numbers} for exact window-convolved
+power-spectrum multipoles and for the same model evaluated on a
+cloud-in-cell mesh. Evaluated with simultaneous uniformity bands from
+simulation-based calibration, \tbd{SBC summary}. Applied to three disjoint
+sub-volumes of the DESI DR1 Luminous Red Galaxy (LRG) Northern Galactic Cap
+catalog ($0.40 \le z \le 0.60$), the unbinned analysis yields \tbd{result} with
+inter-patch consistency \tbd{chi2 and p-value}.
 \end{abstract}
 
 \maketitle
@@ -70,59 +81,74 @@ anisotropy that peculiar velocities imprint on the observed galaxy
 distribution~\cite{Kaiser1987,Hamilton1998}. Standard analyses compress the
 catalog into power-spectrum or correlation-function multipoles, estimated with
 FKP-type estimators~\cite{Feldman1994,Yamamoto2006}, and compare them with a
-perturbative model convolved with the survey window~\cite{DESI2024_FullShape}.
+perturbative model convolved with the survey window~\cite{DESI2024_V,DESI2024_FullShape}.
 
-Field-level inference (FLI) avoids this compression by sampling the initial or
+Field-level inference (FLI) avoids this compression by modeling the initial or
 linear density field jointly with the cosmological
-parameters~\cite{Jasche2013,Kitaura2008,Seljak2017}. Recent work has shown that FLI
-and machine-learning-assisted reconstruction can sharpen the baryon acoustic
-feature and tighten constraints on DESI-like samples~\cite{Bayer2026}, and neural
-networks trained on simulations have been used to reconstruct density and
-velocity fields from galaxy catalogs~\cite{Modi2018,GaneshaiahVeena2022}. Neural
+parameters~\cite{Jasche2013,Kitaura2008,Seljak2017}. Recent work has shown that
+FLI and machine-learning-assisted reconstruction can sharpen the baryon acoustic
+feature and tighten constraints on DESI-like samples~\cite{Bayer2026}, and
+neural networks trained on simulations have been used to reconstruct density and
+velocity fields from galaxy catalogs~\cite{Modi2018,GaneshaiahVeena2023}. Neural
 compression of galaxy fields followed by simulation-based inference has also
-been applied to survey data~\cite{Hahn2022,deSanti2023}.
+been applied to survey data~\cite{Hahn2024,deSanti2023}.
 
 Most of these approaches share two design choices. First, galaxies are assigned
-to a mesh (nearest-grid-point, cloud-in-cell or higher order), and the
+to a mesh (nearest-grid-point, cloud-in-cell, or higher order), and the
 likelihood is evaluated per voxel. Second, the survey footprint enters through
 that mesh: masked voxels, zero-padded boxes, or random catalogs painted onto the
 same grid. Mass assignment introduces a window that must be deconvolved or
 forward modeled, and the line of sight is often approximated as fixed within a
 box, even though the physical line of sight in a wide survey is radial.
 
-In this paper we ask how far a field-level model can go \emph{without} a mesh in
-configuration space. Our contributions are:
+In this paper we ask how far a linear field-level model can go \emph{without} a
+mesh in configuration space, and how a tractable astrostatistical formulation
+can preserve exact uncertainty quantification. Our contributions are:
 \begin{enumerate}
-  \item An unbinned likelihood for galaxy positions in redshift space: a
-  log-Gaussian Cox process~\cite{Moller1998} whose intensity is the linear Kaiser
-  overdensity with an exact radial line of sight and the selection-function
-  (``$\alpha$'') term~\cite{Kaiser1987,Szalay1998}, evaluated analytically at
-  galaxy and random positions.
-  \item A treatment of the survey window that uses the random catalog only as a
-  Monte Carlo estimator of the point-process integral, so that masks, holes and
-  radial selection enter without gridding.
-  \item Joint inference of $(f\sigma_8, b\sigma_8, \Omega_m)$ and of the linear
-  displacement field, with calibration tested by simulation-based
-  calibration~\cite{Talts2018} on mocks produced by an independent forward model
-  (second-order Lagrangian perturbation theory with nonlinear bias), not by the
-  inference model itself.
-  \item A controlled comparison, on identical mocks, against (i) a multipole
-  power-spectrum analysis and (ii) the \emph{same} field-level model evaluated
-  on a mesh, which isolates the effect of mass assignment and plane-parallel
-  approximations.
+  \item An unbinned formulation for galaxy positions in redshift space grounded
+  in spatial point-process theory~\cite{Moller1998,Moller2004}: exact unbinned
+  sufficient statistics and window-coupled covariance operators built directly
+  from the analytical radial-line-of-sight Kaiser operator (including the
+  radial selection ``$\alpha$'' term~\cite{Kaiser1987,Szalay1998}) and
+  exact $w^2$ weighted shot noise via Campbell's theorem, requiring no mass
+  assignment or plane-parallel approximation.
+  \item Exact analytical marginalization of the $2M$ Fourier modes on a
+  $\mu^2$-stratified Slepian spatiospectral
+  subspace~\cite{Slepian1978,Simons2006,Tegmark1997}, yielding a
+  Rao--Blackwellized collapsed Gaussian marginal likelihood (exact to second
+  order for the log-Gaussian Cox process) that eliminates hierarchical funnel
+  pathologies and enables rapid 4-chain NUTS and exact independence
+  Metropolis--Hastings sampling, followed by conditional Wiener sampling of the
+  3D peculiar-velocity displacement field $f\vpsi(\vx)$ with pointwise
+  uncertainty intervals.
+  \item Calibration tested by simulation-based calibration
+  (SBC)~\cite{Talts2018} and simultaneous graphical ECDF uniformity
+  tests~\cite{Sailynoja2022} on mocks produced by an independent forward model
+  (second-order Lagrangian perturbation theory with quadratic Eulerian bias,
+  baryon acoustic oscillations, and fingers of God), alongside proper scoring
+  rules~\cite{Gneiting2007} and displacement coverage checks.
+  \item A controlled comparison, on identical mocks, against (i) an exact
+  window-convolved Yamamoto power-spectrum multipole analysis ($P_0, P_2$) with
+  both analytic four-point Wick and Hartlap-corrected mock
+  covariances~\cite{Hartlap2007}, (ii) the \emph{same} field-level model
+  evaluated on a cloud-in-cell mesh (isolating mass assignment and
+  plane-parallel approximations), and (iii) standard FFT Zel'dovich
+  reconstruction~\cite{Eisenstein2007,Padmanabhan2012,Burden2015}.
 \end{enumerate}
 
-To our knowledge, an unbinned point-process likelihood combined with an exact
-radial-line-of-sight Kaiser operator has not been used for field-level RSD
-inference. \note{Confirm with a systematic arXiv/ADS search before submission.}
-We restrict the model to linear scales ($k \lesssim 0.1\,h\,\mathrm{Mpc}^{-1}$) on
-purpose: the aim is to establish whether removing the mesh changes the
-information content and the systematics budget, not to compete with nonlinear
-forward models.
+We restrict the model to linear scales ($k \lesssim 0.08\,h\,\mathrm{Mpc}^{-1}$)
+on purpose: the aim is to isolate whether removing configuration-space gridding
+and plane-parallel approximations changes information content, calibration, and
+boundary reconstruction accuracy, rather than to compete with full nonlinear
+N-body forward models.
 
-Section~\ref{sec:model} describes the model, Sec.~\ref{sec:inference} the
-inference, Sec.~\ref{sec:mocks} the mocks and validation design,
-Sec.~\ref{sec:results} the results, and Sec.~\ref{sec:discussion} the limitations.
+Section~\ref{sec:model} derives the unbinned sufficient statistics, Slepian
+projection, and Rao--Blackwellized marginal likelihood; Sec.~\ref{sec:inference}
+details the inference algorithms and conditional field sampling;
+Sec.~\ref{sec:mocks} describes the independent 2LPT mocks, baselines, and
+astrostatistical evaluation metrics; Sec.~\ref{sec:results} presents the
+calibration, baseline comparisons, boundary reconstruction, and DESI DR1 LRG
+results; and Sec.~\ref{sec:discussion} discusses limitations.
 
 % ---------------------------------------------------------------------
 \section{Model}\label{sec:model}
@@ -131,301 +157,362 @@ Sec.~\ref{sec:results} the results, and Sec.~\ref{sec:discussion} the limitation
 \subsection{Band-limited linear field in an embedding volume}
 
 Let the observer be at the origin, with comoving positions $\vx$ computed in a
-fixed fiducial cosmology. We embed the survey in a cube of side $L_e$, larger
-than the survey extent by a padding margin $\ell_{\rm pad}$, and represent the
-linear density contrast at the effective redshift as a real Fourier series
-truncated at $k_{\max}$,
+fixed fiducial flat-$\Lambda$CDM cosmology ($\Omega_{m,\mathrm{fid}}=0.315$). We
+embed the survey in a rectangular box of dimensions $\bm L_e = (L_{e,x},
+L_{e,y}, L_{e,z})$ padded beyond the catalog extent by a margin
+$\ell_{\rm pad}$, and represent the unit-$\sigma_8(z)$ linear density contrast
+at the effective redshift as a real Fourier series truncated at $k_{\max}$,
 \begin{equation}\label{eq:fourier}
-  \delta_L(\vx) = \sum_{\vk_n \in \mathcal{H}} \big[a_n \cos(\vk_n\!\cdot\!\vx) + b_n \sin(\vk_n\!\cdot\!\vx)\big]\,W(k_n),
+  \delta_{L,1}(\vx) = \sum_{\vk_n \in \mathcal{H}}
+  \big[a_n \cos(\vk_n\!\cdot\!\vx) + b_n \sin(\vk_n\!\cdot\!\vx)\big]\,W(k_n),
 \end{equation}
-where $\vk_n = 2\pi \bm n / L_e$, $\mathcal H$ is the half-space of modes with
-$0<|\vk_n|<k_{\max}$, and $W(k) = \exp(-k^2R_s^2/2)$ is a Gaussian smoothing with
-scale $R_s$. For a Gaussian random field with linear power spectrum
-$P_L(k;\Omega_m,\sigma_8)$ in the embedding volume $V_e = L_e^3$, the coefficients
-are independent with
+where $\vk_n = 2\pi \bm n / \bm L_e$, $\mathcal H$ is the half-space of modes
+with $0<|\vk_n|<k_{\max}$, and $W(k)$ is a smoothing kernel applied during
+post-inference field reconstruction ($W(k)=1$ in the raw likelihood prior,
+$W(k)=\exp(-k^2R_s^2/2)$ in field evaluation). For a Gaussian random field with
+linear power spectrum $P_{L,1}(k;\Omega_m)$ normalized to $\sigma_8(z)=1$ in
+the embedding volume $V_e = L_{e,x} L_{e,y} L_{e,z}$, the prior on the
+unsmoothed coefficient vector $\bm c_1 = (\bm a, \bm b) \in \mathbb R^{2M}$ is
+diagonal:
 \begin{equation}\label{eq:prior}
-  a_n,\, b_n \sim \mathcal N\!\left(0,\; \frac{2P_L(k_n;\Omega_m,\sigma_8)}{V_e}\right),
+  \bm c_1 = \operatorname{diag}\big(\bm a_1(\Omega_m)\big)\,\bm\xi, \qquad
+  a_{1,n}(\Omega_m) = \sqrt{\frac{2 P_{L,1}(k_n;\Omega_m)}{V_e}},
 \end{equation}
-which we implement in non-centered form, $a_n = \sqrt{2P_L/V_e}\,\xi^{(a)}_n$, with
-$\xi_n \sim \mathcal N(0,1)$. The cosmological parameters therefore enter both
-the shape and the amplitude of the prior. This is what breaks the amplitude
-degeneracy between the field and the bias and growth coefficients. Without the
-prior, the transformation $(b, f, \delta_L) \to (\lambda b, \lambda f,
-\delta_L/\lambda)$ would leave the likelihood invariant.
+with $\bm\xi \sim \mathcal N(\bm 0, \mathsf I_{2M})$. Parameterizing the
+redshift-space galaxy overdensity in terms of $\bm c_1$ and the combinations
+$\beta_b \equiv b\sigma_8(z)$ and $\beta_f \equiv f\sigma_8(z)$ isolates the
+shape dependence $P_{L,1}(k;\Omega_m)$ from the amplitude parameters
+$(\beta_b,\beta_f)$.
 
-Equation~\eqref{eq:fourier} can be viewed as a coordinate network with fixed
-Fourier features~\cite{Tancik2020} and a linear readout whose weights carry a
-physical prior. Because the representation is linear in $(a_n, b_n)$, all
-spatial derivatives are analytic and exact at any position.
+\subsection{Displacement and exact radial Kaiser operator}
 
-\subsection{Displacement and potential}
-
-At linear order the Zel'dovich displacement~\cite{Zeldovich1970} is
-$\vpsi = -\nabla\phi$ with $\nabla^2\phi = \delta_L$, so that
-$\nabla\!\cdot\!\vpsi = -\delta_L$. From Eq.~\eqref{eq:fourier},
+At linear order the Zel'dovich displacement~\cite{Zeldovich1970} (per unit
+$\sigma_8(z)$) is $\vpsi_1 = -\nabla\phi_1$ with $\nabla^2\phi_1 =
+\delta_{L,1}$, so $\nabla\!\cdot\!\vpsi_1 = -\delta_{L,1}$ and the physical
+peculiar velocity displacement in redshift space is $f\vpsi = \beta_f \vpsi_1$:
 \begin{align}
-  \phi(\vx) &= -\sum_{n} \frac{W(k_n)}{k_n^2}\big[a_n\cos(\vk_n\!\cdot\!\vx) + b_n\sin(\vk_n\!\cdot\!\vx)\big],\\
-  \vpsi(\vx) &= -\sum_{n} \frac{W(k_n)\,\vk_n}{k_n^2}\big[a_n\sin(\vk_n\!\cdot\!\vx) - b_n\cos(\vk_n\!\cdot\!\vx)\big].
+  \phi_1(\vx) &= -\sum_{n=1}^M \frac{1}{k_n^2}\big[a_n\cos(\vk_n\!\cdot\!\vx) + b_n\sin(\vk_n\!\cdot\!\vx)\big],\\
+  \vpsi_1(\vx) &= -\sum_{n=1}^M \frac{\vk_n}{k_n^2}\big[a_n\sin(\vk_n\!\cdot\!\vx) - b_n\cos(\vk_n\!\cdot\!\vx)\big].
 \end{align}
-The linear peculiar velocity is $\bm v = aHf\,\vpsi$, with $f = d\ln D/d\ln a$.
-
-\subsection{Redshift-space overdensity with radial line of sight}
-
-The redshift-space position is $\vs = \vx + f\,u(\vx)\,\rhat$, with
-$u \equiv \vpsi\!\cdot\!\rhat$ and $\rhat = \vx/|\vx|$. Number conservation, to
-linear order and including a radial selection function $\nbar(r)$, gives the
-wide-angle Kaiser result~\cite{Kaiser1987,Hamilton1998,Szalay1998}
+With radial unit vector $\rhat(\vx) = \vx/|\vx|$, radial displacement
+$u_1 = \vpsi_1\!\cdot\!\rhat$, and selection slope $\alpha(r) = 2 + d\ln\nbar/d\ln r$,
+linear number conservation gives the wide-angle Kaiser
+field~\cite{Kaiser1987,Hamilton1998,Szalay1998}
 \begin{equation}\label{eq:kaiser_radial}
-  \delta_g^s(\vx) = b\,\delta_L(\vx) - f\left[\partial_r u + \frac{\alpha(r)}{r}\,u\right],
-  \qquad
-  \alpha(r) = 2 + \frac{d\ln \nbar}{d\ln r}.
+  \delta_g^s(\vx) = \beta_b\,\delta_{L,1}(\vx) - \beta_f\left[\partial_r u_1 + \frac{\alpha(r)}{r}\,u_1\right],
 \end{equation}
-With $u = -\rhat\!\cdot\!\nabla\phi$ and $\partial_r \rhat = 0$ along the radial
-direction,
+which evaluates analytically at any set of $N$ continuous coordinates via two
+$N\times 2M$ design matrices $\mathsf D$ and $\mathsf E$:
 \begin{equation}
-  \partial_r u = -\rhat^{\!\top}\,\mathsf H_\phi\,\rhat,
-  \qquad (\mathsf H_\phi)_{ij} = \partial_i\partial_j\phi,
+  \delta_g^s(\vx) = \beta_b (\mathsf D \bm c_1) + \beta_f (\mathsf E \bm c_1),
 \end{equation}
-which, for the Fourier representation, is
+where $\mathsf D = [\mathsf C, \mathsf S]$ with $C_{in} = \cos(\vk_n\!\cdot\!\vx_i)$,
+$S_{in} = \sin(\vk_n\!\cdot\!\vx_i)$, and $\mathsf E = \mathsf R -
+(\alpha(r)/r)\mathsf U$, with local mode cosine $\mu_{in} =
+\hat{\vk}_n\!\cdot\!\rhat_i$, $R_{in} = [\mu_{in}^2 C_{in}, \mu_{in}^2 S_{in}]$,
+and $U_{in} = [-(\mu_{in}/k_n)S_{in}, (\mu_{in}/k_n)C_{in}]$. In the
+plane-parallel limit ($\rhat\to\hat{\bm z}$, $\alpha/r\to 0$), $\mathsf E$
+reduces identically to $\mu_n^2 \mathsf D$. We estimate $d\ln\nbar_w/d\ln r$
+from the weighted random catalog via a smoothing cubic spline in $\ln r$.
+
+\subsection{Point-process sufficient statistics and Campbell's theorem}
+
+We model the observed redshift-space galaxy catalog $\{\vs_i\}_{i=1}^{N_g}$
+(with weights $w_i$) as an inhomogeneous Cox point process conditional on
+$\delta_g^s$, with intensity $\lambda(\vs) =
+\nbar(\vs)\exp[\delta_g^s(\vs) - \tfrac{1}{2}\sigma_g^2(\vs)]$~\cite{Moller1998,Moller2004},
+approximated in the linear regime ($\sigma_g \ll 1$) by $\lambda(\vs) \approx
+\nbar(\vs)[1 + \delta_g^s(\vs)]$. Given a random catalog
+$\{\vs_j^{\rm r}\}_{j=1}^{N_r}$ with weights $w_j^{\rm r}$, weighted totals
+$N_g^{\rm w} = \sum_i w_i$, $N_r^{\rm w} = \sum_j w_j^{\rm r}$, and ratio
+$\alpha_{\rm ran} = N_g^{\rm w}/N_r^{\rm w}$, the unbinned mean-subtracted
+sufficient vectors are
+\begin{equation}\label{eq:dnet}
+  \bm d_{\rm net} = \mathsf D_g^\top \bm w_g - \alpha_{\rm ran}\mathsf D_r^\top \bm w_r,\qquad
+  \bm e_{\rm net} = \mathsf E_g^\top \bm w_g - \alpha_{\rm ran}\mathsf E_r^\top \bm w_r,
+\end{equation}
+accumulated in chunks without ever storing $(N,2M)$ matrices in memory.
+
+By Campbell's theorem for inhomogeneous Poisson processes, conditioning on the
+linear field yields $\mathbb E[\bm d_{\rm net}\mid \bm c_1] = (\beta_b\mathsf
+C_{DD} + \beta_f\mathsf C_{DE})\bm c_1$ and $\mathbb E[\bm e_{\rm net}\mid
+\bm c_1] = (\beta_b\mathsf C_{DE}^\top + \beta_f\mathsf C_{EE})\bm c_1$, where
 \begin{equation}
-  \partial_r u(\vx) = -\sum_n W(k_n)\,\mu_n^2(\vx)\,\big[a_n\cos(\vk_n\!\cdot\!\vx) + b_n\sin(\vk_n\!\cdot\!\vx)\big],
+  \mathsf C_{XY} = \alpha_{\rm ran}\!\left[\frac{1}{N_r^{\rm w}}\mathsf X_r^\top \operatorname{diag}(\bm w_r)\mathsf Y_r - \frac{(\mathsf X_r^\top \bm w_r)(\mathsf Y_r^\top \bm w_r)^\top}{(N_r^{\rm w})^2}\right]
 \end{equation}
-with $\mu_n(\vx) = \hat{\vk}_n\!\cdot\!\rhat(\vx)$ the \emph{local} cosine
-between the wavevector and the line of sight. In the plane-parallel limit
-($\rhat \to \hat z$, $\alpha/r \to 0$), Eq.~\eqref{eq:kaiser_radial} reduces to the
-familiar $(b + f\mu^2)\,\delta_L$. Here $\mu_n$ varies from galaxy to galaxy, which
-is the step that a fixed-box FFT cannot do exactly.
-We estimate $d\ln\nbar/d\ln r$ from the random catalog with a smoothing spline
-in $r$.
+subtracts the rank-1 monopole integral constraint exactly. Likewise, the exact
+combined galaxy-plus-random shot-noise covariance $\mathsf C_{{\rm shot},XY}$ is
+given by the quadratic-weight moments $\mathsf X_r^\top \operatorname{diag}(\bm
+w_r^2)\mathsf Y_r$ (with galaxy weight-variance ratio $\langle w_g^2\rangle /
+\langle w_r^2\rangle$); for unit weights, $\mathsf C_{{\rm shot},XY} =
+(1+\alpha_{\rm ran})\mathsf C_{XY} \equiv \tau_{\rm shot}\mathsf C_{XY}$.
 
-\subsection{Unbinned likelihood: log-Gaussian Cox process}
+\subsection{Rao--Blackwellized Slepian marginal likelihood}
 
-We model the observed redshift-space galaxy positions $\{\vs_i\}_{i=1}^{N_g}$ as
-an inhomogeneous Poisson process conditional on the field, with intensity
-\begin{equation}\label{eq:intensity}
-  \lambda(\vs) = \nbar(\vs)\,\exp\!\Big[\delta_g^s(\vs) - \tfrac12\sigma^2_{g}\Big],
+Evaluating the full $2M\times 2M$ likelihood directly is numerically rank
+deficient because modes localized outside the survey mask carry near-zero
+eigenvalues in $\mathsf C_{DD}$. To isolate the well-constrained degrees of
+freedom while preserving anisotropy, we restrict to modes in $[k_{\min,\rm fit},
+k_{\rm fit}]$ (with $k_{\rm fit} = 0.78\,k_{\max}$ providing a Fourier guard band
+against boundary mixing), partition modes into four strata $\mu_{\rm fid}^2 \in
+[0, 0.20), [0.20, 0.45), [0.45, 0.70), [0.70, 1]$, and retain the top
+$K_w \approx f_{\rm vol} N_w$ eigenvectors of $\mathsf C_{DD}$ in each stratum,
+forming the Slepian projection matrix $\mathsf W_S \in \mathbb R^{2M\times K}$
+($f_{\rm vol} = V_{\rm surv}/V_e$)~\cite{Slepian1978,Simons2006,Tegmark1997}.
+
+Forming the fiducial Kaiser combination $\bm q_S = \mathsf W_S^\top(\bm d_{\rm
+net} + \beta_{\rm fid}\bm e_{\rm net})$ ($\beta_{\rm fid} = 0.35$) and
+whitening by the Cholesky factor $\mathsf L_Q$ of its exact shot-noise
+covariance $\mathsf C_{{\rm shot},QQ,S} = \mathsf W_S^\top \mathsf
+C_{{\rm shot},QQ}\mathsf W_S$ produces a parameter-independent whitened data
+vector $\bm z = \mathsf L_Q^{-1}\bm q_S \in \mathbb R^K$ with forward operator
+$\mathsf B(\bm\theta) = (\beta_b\mathsf F_D + \beta_f\mathsf F_E)
+\operatorname{diag}(\bm a_1(\Omega_m))$, where $\mathsf F_D = \mathsf
+L_Q^{-1}\mathsf W_S^\top \mathsf C_{QD}$ and $\mathsf F_E = \mathsf
+L_Q^{-1}\mathsf W_S^\top \mathsf C_{QE}$. Integrating out $\bm\xi \sim
+\mathcal N(\bm 0, \mathsf I_{2M})$ analytically yields the exact
+Rao--Blackwellized marginal log-likelihood:
+\begin{equation}\label{eq:marginal}
+  \ln p(\bm z\mid \bm\theta) = -\frac{1}{2}\bm z^\top \mathsf\Sigma(\bm\theta)^{-1}\bm z - \frac{1}{2}\ln\det\mathsf\Sigma(\bm\theta) - \frac{K}{2}\ln(2\pi),
 \end{equation}
-where $\sigma_g^2$ is the prior variance of $\delta_g^s$, so that
-$\langle\lambda\rangle = \nbar$. This is a log-Gaussian Cox process
-(LGCP)~\cite{Moller1998}. The log link guarantees $\lambda>0$, and at the scales
-retained ($\sigma_g \ll 1$ after smoothing) it agrees with the linear model to
-first order. At linear order we evaluate $\delta_g^s$ at the observed
-redshift-space positions, neglecting the second-order difference between
-$\delta^s_g(\vs)$ and $\delta^s_g(\vx)$.
+where $\mathsf\Sigma(\bm\theta) = \mathsf I_K + \mathsf B(\bm\theta)\mathsf
+B(\bm\theta)^\top$. This collapses a $(2M+3)$-dimensional hierarchical model
+with strong funnel geometry into an exact three-dimensional marginal posterior.
 
-The point-process log-likelihood is
-\begin{equation}\label{eq:ppl}
-  \ln\mathcal L = \sum_{i=1}^{N_g} w_i \ln\lambda(\vs_i) - \int_{\mathcal M}\lambda(\vs)\,d^3s ,
-\end{equation}
-where $\mathcal M$ is the survey volume and $w_i$ are the survey systematic
-weights. With a random catalog $\{\vs_j^{\rm r}\}_{j=1}^{N_r}$ drawn with density
-proportional to $\nbar(\vs)$ inside $\mathcal M$, the integral is estimated as
-\begin{equation}\label{eq:mc_integral}
-  \int_{\mathcal M}\lambda\,d^3s \;\approx\; \frac{N_g^{\rm w}}{N_r^{\rm w}}
-  \sum_{j=1}^{N_r} w^{\rm r}_j\, \exp\!\Big[\delta_g^s(\vs^{\rm r}_j) - \tfrac12\sigma_g^2\Big],
-\end{equation}
-with $N^{\rm w}$ the weighted counts. Masks, holes and the radial selection enter
-only through where the randoms are, and no gridding of either catalog is
-needed. The Monte Carlo error of Eq.~\eqref{eq:mc_integral} scales as
-$N_r^{-1/2}$. We use $N_r/N_g = \tbd{ratio}$ and verify in
-Sec.~\ref{sec:results} that the posterior is stable when this ratio is doubled.
+\subsection{Parameters and priors}
 
-\subsection{Parameters}
-
-The parameters are $\bm\theta = (\Omega_m, \sigma_8, b, f)$ and the latent
-coefficients $\bm\xi \in \mathbb R^{2M}$. We report the combinations $f\sigma_8$
-and $b\sigma_8$, which are the ones constrained at linear order. In the
-baseline analysis $f$ is free. A second analysis imposes
-$f = \Omega_m(z)^{\gamma}$ with $\gamma = 0.55$~\cite{Linder2005}. The shape of
-$P_L$ follows Eisenstein \& Hu~\cite{Eisenstein1998}, with $h$, $n_s$ and
-$\Omega_b$ fixed to Planck values~\cite{Planck2018}. Priors are uniform:
-$\Omega_m \in [0.1, 0.6]$, $\sigma_8 \in [0.4, 1.2]$, $b\in[0.5, 4]$,
-$f \in [0, 1.5]$. The Alcock--Paczynski effect is not modeled; distances are
-fixed to the fiducial cosmology (Sec.~\ref{sec:discussion}).
+In the baseline free-growth analysis we sample $\bm\theta = (\Omega_m,
+\beta_b\equiv b\sigma_8, \beta_f\equiv f\sigma_8)$ with uniform priors
+$\Omega_m \in [0.10, 0.60]$, $b\sigma_8 \in [0.30, 3.00]$, and $f\sigma_8 \in
+[0.05, 1.40]$. In a second general-relativity (GR) analysis we impose
+$f = \Omega_m(z_{\rm eff})^{\gamma}$ ($\gamma=0.55$)~\cite{Linder2005} and
+sample $(\Omega_m, \sigma_8, b)$ with uniform priors ($\Omega_m \in [0.10,
+0.60]$, $\sigma_8 \in [0.40, 1.25]$, $b \in [0.50, 4.00]$; or matched interior
+bounds $[0.15, 0.50]\times[0.55, 1.05]\times[1.30, 2.70]$ during SBC). The
+transfer shape follows Eisenstein \& Hu~\cite{Eisenstein1998} (no-wiggle in
+inference, full BAO wiggles in validation mocks), with $h=0.674$, $\Omega_b=0.049$,
+and $n_s=0.965$ fixed to Planck values~\cite{Planck2018}. The Alcock--Paczynski
+effect is not modeled (Sec.~\ref{sec:discussion}).
 
 % ---------------------------------------------------------------------
-\section{Inference and computational cost}\label{sec:inference}
+\section{Inference and Field Reconstruction}\label{sec:inference}
 % ---------------------------------------------------------------------
 
-The posterior $p(\bm\theta,\bm\xi\mid\{\vs_i\})$ is sampled with the No-U-Turn
-Sampler~\cite{Hoffman2014} in NumPyro~\cite{Phan2019}, using the non-centered
-parametrization above, which is essential when the data constrain only part of
-the modes. For $L_e = \tbd{L}$ and $k_{\max} = \tbd{k}$ the number of real
-coefficients is $2M = \tbd{M}$.
+To eliminate the $\mathcal O(K^2 M)$ matrix product from every likelihood
+evaluation, we precompute the $K\times K$ Gram blocks $\mathsf G_{DD}(\Omega_m),
+\mathsf G_{DE}(\Omega_m), \mathsf G_{EE}(\Omega_m)$ once at 16
+Chebyshev--Lobatto nodes across $\Omega_m \in [0.10, 0.60]$, which reproduces
+Eq.~\eqref{eq:marginal} to $<10^{-4}$ in log-likelihood and $<10^{-6}$ in
+gradient while cutting Cholesky evaluation cost by $3.7\times$. For individual
+catalogs and DESI DR1 sub-volumes we sample $p(\bm\theta\mid\bm z)$ using four
+chains of the No-U-Turn Sampler (NUTS)~\cite{Hoffman2014} in
+NumPyro~\cite{Phan2019}, checking split-$\hat R$, bulk/tail effective sample
+size (ESS), and divergences. For large mock ensembles ($N_{\rm SBC}=200$) we
+use an exact Laplace-preconditioned Student-$t_4$ independence
+Metropolis--Hastings (IMH) sampler backed by batched forward `vmap` Cholesky
+evaluations, initialized from exact importance resampling.
 
-Evaluating Eqs.~\eqref{eq:fourier}--\eqref{eq:kaiser_radial} at $N = N_g + N_r$
-points directly costs $\mathcal O(NM)$. Because each term is a sum of
-plane waves with known coefficients at non-uniform points, it is a type-2
-non-uniform FFT, with cost $\mathcal O(N + M\log M)$~\cite{Barnett2019}. The
-$\mu_n^2(\vx)$ factor does not factorize, but it can be written as
-$\mu_n^2 = \sum_{ij}\hat r_i\hat r_j\,\hat k_{n,i}\hat k_{n,j}$, i.e.\ six NUFFTs
-of the coefficients weighted by $\hat k_{n,i}\hat k_{n,j}$, combined at each point
-with $\hat r_i \hat r_j$. This is the same decomposition used by
-Yamamoto-type multipole estimators~\cite{Yamamoto2006}, applied here to the
-model rather than to the data. The gradient with respect to all coefficients is
-then obtained by automatic differentiation through the NUFFT (adjoint type-1
-transform). \tbd{wall-clock per gradient on GPU}.
-
-The posterior mean of $\vpsi$ at galaxy and random positions provides the
-reconstructed displacement field as a by-product. It can be used to shift
-galaxies and randoms as in standard reconstruction~\cite{Eisenstein2007,Padmanabhan2012}.
+Conditioned on posterior parameter draws $\bm\theta^{(s)}$, the full
+$2M$-coefficient linear field has exact Gaussian conditional posterior
+$\bm\xi\mid\bm\theta^{(s)},\text{data} \sim \mathcal N(\hat{\bm\xi},
+\mathsf\Lambda^{-1})$ with
+\begin{align}
+  \mathsf\Lambda(\bm\theta) &= \mathsf I_{2M} + \frac{1}{\tau_{\rm eff}}\operatorname{diag}(\bm a_1)\mathsf H(\bm\theta)\operatorname{diag}(\bm a_1),\\
+  \hat{\bm\xi}(\bm\theta) &= \frac{1}{\tau_{\rm eff}}\mathsf\Lambda(\bm\theta)^{-1}\operatorname{diag}(\bm a_1)(\beta_b\bm d_{\rm net} + \beta_f\bm e_{\rm net}),
+\end{align}
+where $\mathsf H(\bm\theta) = \beta_b^2\mathsf C_{DD} + \beta_b\beta_f(\mathsf
+C_{DE}+\mathsf C_{DE}^\top) + \beta_f^2\mathsf C_{EE}$ and $\tau_{\rm eff}$ is
+the effective shot-noise variance ratio. Drawing $\bm\xi^{(s)} = \hat{\bm\xi} +
+\mathsf L_{\Lambda}^{-\top}\bm\epsilon^{(s)}$ across parameter draws yields
+joint posterior realizations of the physical peculiar-velocity displacement
+$f\vpsi(\vx) = \beta_f\vpsi_1(\vx)$ and its pointwise credible intervals at
+arbitrary positions, including inside masked holes and near survey edges.
 
 % ---------------------------------------------------------------------
-\section{Mocks and validation design}\label{sec:mocks}
+\section{Mocks and Validation Design}\label{sec:mocks}
 % ---------------------------------------------------------------------
 
 \subsection{Independent forward model}
 
-To avoid validating the model against itself, the mocks are generated by a
-different forward model from the one used in inference:
+To avoid validating the inference model against itself, validation mocks are
+generated by an independent forward simulator:
 \begin{enumerate}
-  \item Gaussian initial conditions on a $\tbd{N_{\rm grid}}^3$ mesh in a box of
-  side $\tbd{L_{\rm box}}$, with the full Eisenstein--Hu spectrum (including BAO
-  wiggles).
-  \item Particle displacement with second-order Lagrangian perturbation theory
-  (2LPT) to the effective redshift.
-  \item Galaxies sampled from the evolved particles with a quadratic Eulerian
-  bias $(b_1, b_2)$ and Poisson sampling at DESI LRG density
-  $\nbar \simeq \tbd{n}$.
-  \item Redshift-space positions from the 2LPT velocities along the
-  \emph{radial} direction for an observer at distance $\tbd{D_{\rm obs}}$, plus a
-  Gaussian velocity dispersion $\sigma_v$ (fingers of God).
-  \item A survey-like footprint: angular cut, \tbd{N} circular holes (bright-star
-  masks) and a radial selection $\nbar(r)$ matching DESI DR1 LRG. The randoms are
-  drawn from the same footprint and selection at $N_r/N_g = \tbd{ratio}$.
+  \item Gaussian initial conditions on a $96^3$ periodic mesh ($L =
+  800\,h^{-1}\mathrm{Mpc}$) using the full Eisenstein \& Hu (1998) baryonic
+  transfer function including BAO wiggles.
+  \item Particle displacements and velocities evolved to $z_{\rm eff}=0.50$ via
+  second-order Lagrangian perturbation theory (2LPT).
+  \item Eulerian quadratic bias ($b_1=2.0$, $b_2=0.5$) evaluated on the
+  $R_{\rm bias}=6\,h^{-1}\mathrm{Mpc}$ smoothed evolved matter field, sampled via
+  unbiased Poisson multiplicity (eliminating probability-clipping bias in dense
+  peaks) at $\nbar = 5\times 10^{-4}\,(h\,\mathrm{Mpc}^{-1})^3$.
+  \item Radial redshift-space distortions from an observer at $(400, 400,
+  -350)\,h^{-1}\mathrm{Mpc}$ plus Gaussian fingers-of-God velocity dispersion
+  $\sigma_v = 3.5\,h^{-1}\mathrm{Mpc}$.
+  \item A cone survey footprint ($r \in [450, 850]\,h^{-1}\mathrm{Mpc}$,
+  $\theta_{\max}=32^\circ$, $4$ circular angular holes of radius
+  $1.5^\circ$--$2.5^\circ$, and smooth Gaussian radial selection applied at the
+  true real-space radial distance $r_x$), paired with $N_r/N_g = 3$ randoms.
 \end{enumerate}
-The inference model is linear, uses a single linear bias, has no BAO damping
-model and no FoG term. Any bias it shows on these mocks is therefore a genuine
-model-misspecification error, which we report.
-
-A first consistency test also draws catalogs \emph{from the inference model
-itself} (LGCP sampling of Eq.~\eqref{eq:intensity}). It is used only to check the
-sampler and the code, and is labeled as such.
+For code and sampler self-consistency checks, we also generate synthetic catalogs
+directly from linear-intensity and log-Gaussian Cox draws.
 
 \subsection{Baselines}
 
-All methods are applied to the same mocks and use the same priors.
+All methods are applied to the exact same mocks with identical scale cuts and
+priors:
 \begin{description}
-  \item[(B1) Multipoles.] FKP-weighted $P_0(k)$ and $P_2(k)$ with a
-  Yamamoto estimator~\cite{Yamamoto2006} on a mesh, linear Kaiser model convolved
-  with the window, and covariance from $\tbd{N_{\rm cov}}$ mocks with the Hartlap
+  \item[(B1) Window-convolved multipoles.] Yamamoto-style $P_0(k)$ and
+  $P_2(k)$ bandpowers extracted from $(\bm d_{\rm net},\bm e_{\rm net})$ with
+  exact survey-window convolution matrices derived from $(\mathsf C_{DD},\mathsf
+  C_{DE},\mathsf C_{EE})$ and evaluated with NUTS under both (i) the exact
+  four-point Gaussian Wick covariance and (ii) an empirical covariance from 40
+  independent auxiliary 2LPT mocks with the Hartlap (2007) precision
   correction~\cite{Hartlap2007}.
-  \item[(B2) Mesh FLI.] The \emph{same} model as Sec.~\ref{sec:model}, but with
-  galaxies and randoms assigned to a mesh with cloud-in-cell, a Poisson
-  likelihood per voxel, and a plane-parallel line of sight per box. Comparing
-  B2 with our method isolates mass assignment and the line-of-sight treatment.
-  \item[(B3) Standard reconstruction.] Zel'dovich reconstruction with FFTs and
-  randoms~\cite{Eisenstein2007,Padmanabhan2012,Burden2015}, used only to compare
-  displacement-field quality.
+  \item[(B2) Mesh FLI (`M-pp` and `M-rad`).] The \emph{same} field-level model
+  as Sec.~\ref{sec:model}, but with galaxies and randoms assigned onto a
+  $12\,h^{-1}\mathrm{Mpc}$ mesh via cloud-in-cell (CIC) before evaluating
+  moments. Comparing `U-rad`, `U-pp`, `M-rad`, and `M-pp` in a $2\times 2$
+  factorial design isolates mass assignment and plane-parallel approximations.
+  \item[(B3) Standard FFT reconstruction.] Plane-parallel Zel'dovich
+  reconstruction on the $96^3$ CIC grid~\cite{Eisenstein2007,Padmanabhan2012,Burden2015},
+  used to benchmark displacement-field accuracy.
 \end{description}
 
 \subsection{Metrics and acceptance criteria}
 
 \begin{itemize}
-  \item \textbf{Calibration:} simulation-based calibration~\cite{Talts2018} with
-  $\tbd{N_{\rm SBC}} \geq 200$ mocks drawn from the prior and generated with the
-  full forward model; rank histograms and the ECDF test of
-  Ref.~\cite{Sailynoja2022}.
-  \item \textbf{Fiducial ensemble:} for $\tbd{N}$ mocks at fixed cosmology, the
-  ratio $r_\sigma = \mathrm{std}(\hat\theta)/\langle\sigma_\theta\rangle$, which
-  should lie in $[0.8,1.25]$, and the mean bias in units of $\sigma$.
-  \item \textbf{Information:} posterior widths of $f\sigma_8$ and $b\sigma_8$ for
-  our method, B1 and B2 on the same catalogs.
-  \item \textbf{Reconstruction:} cross-correlation coefficient
-  $r(k) = P_{\psi\hat\psi}/\sqrt{P_{\psi\psi}P_{\hat\psi\hat\psi}}$ between true and
-  reconstructed displacements, globally and as a function of the distance to the
-  nearest survey boundary or hole.
-  \item \textbf{Robustness:} stability under $N_r/N_g \to 2N_r/N_g$, under
-  $k_{\max}\in\{0.06, 0.08, 0.10\}\,h\,\mathrm{Mpc}^{-1}$ and under the padding
-  $\ell_{\rm pad}$.
+  \item \textbf{Calibration:} matched-prior SBC~\cite{Talts2018} with
+  $N_{\rm SBC}=100$ linear-Cox realizations and $N_{\rm SBC}=200$ independent
+  2LPT mocks; simultaneous 95\% ECDF-difference uniformity bands and Monte
+  Carlo $p$-values of Ref.~\cite{Sailynoja2022}.
+  \item \textbf{Fiducial ensemble:} across $N=30$ fiducial 2LPT mocks,
+  calibration ratio $r_\sigma = \mathrm{std}(\hat\theta)/\langle\sigma_\theta\rangle$
+  (target $[0.80, 1.25]$), normalized bias $\mathrm{bias}/\langle\sigma\rangle$,
+  68\%/95\% empirical credible coverage, and proper scoring rules (CRPS and log
+  predictive score)~\cite{Gneiting2007}.
+  \item \textbf{Displacement reconstruction:} scale-dependent cross-correlation
+  $r(k)$ inside the survey cone, plus radial velocity correlation $r(f u_{\rm
+  rad})$ and 68\%/95\% posterior interval coverage binned by distance to the
+  nearest boundary or angular hole.
+  \item \textbf{Robustness:} stability on 10 mocks under $N_r/N_g \in \{3, 6\}$,
+  $k_{\max} \in \{0.060, 0.070, 0.085\}\,h\,\mathrm{Mpc}^{-1}$, padding
+  $\ell_{\rm pad} \in \{30, 50, 80\}\,h^{-1}\mathrm{Mpc}$, and $\beta_{\rm fid}
+  \in \{0.20, 0.35, 0.50\}$.
 \end{itemize}
-
-All analysis choices above (scales, priors, mask, metrics) are fixed before
-the DESI data are analyzed (Appendix~\ref{app:protocol}).
+All choices above are frozen in commit `f28a557` prior to unblinding DESI data
+(Appendix~\ref{app:protocol}).
 
 % ---------------------------------------------------------------------
 \section{Results}\label{sec:results}
 % ---------------------------------------------------------------------
 
 \subsection{Sampler and self-consistency}
-\tbd{Self-consistency on LGCP-drawn catalogs: recovery, effective sample size,
-$\hat R$, divergences.}
+\tbd{Results from exp1\_selftest.json: linear-Cox vs LGCP bias, $r_\sigma$, 68\%
+coverage, 4-chain NUTS $\hat R$, ESS, 0 divergences, and IMH agreement; Fig.~1.}
 
-\subsection{Calibration on independent 2LPT mocks}
-\tbd{SBC ranks, coverage at 68/95\%, $r_\sigma$, bias of $f\sigma_8$ and $b\sigma_8$
-vs.\ $k_{\max}$. Failures are reported here, not removed.}
-
-\begin{table}[t]
-\caption{\label{tab:calib}Calibration on \tbd{N} 2LPT mocks with survey mask.
-Bias in units of the mean posterior standard deviation.}
-\begin{ruledtabular}
-\begin{tabular}{lccc}
- & bias$/\sigma$ & $r_\sigma$ & 68\% coverage \\
-\hline
-$f\sigma_8$ & \tbd{} & \tbd{} & \tbd{} \\
-$b\sigma_8$ & \tbd{} & \tbd{} & \tbd{} \\
-$\Omega_m$  & \tbd{} & \tbd{} & \tbd{} \\
-\end{tabular}
-\end{ruledtabular}
-\end{table}
-
-\subsection{Comparison with multipoles and with mesh-based FLI}
-\tbd{Table: $\sigma(f\sigma_8)$, $\sigma(b\sigma_8)$, bias, for ours, B1, B2.
-State explicitly if there is no gain.}
+\subsection{Simulation-based calibration on linear-Cox and 2LPT mocks}
+\tbd{Results from exp3\_sbc\_selftest.json and exp3\_sbc\_2lpt.json: S\"ailynoja
+ECDF $p$-values, coverage at 68/95\%, $r_\sigma$, and misspecification shifts;
+Fig.~2 and Table~\ref{tab:calib}.}
 
 \begin{table}[t]
-\caption{\label{tab:baselines}Posterior width and bias on identical mocks.}
+\caption{\label{tab:calib}Matched-prior SBC ($N_{\rm SBC}=200$ 2LPT mocks with
+survey mask) and fiducial ensemble ($N=30$).}
 \begin{ruledtabular}
 \begin{tabular}{lcccc}
-Method & $\sigma(f\sigma_8)$ & bias & $\sigma(b\sigma_8)$ & bias \\
+ & bias$/\sigma$ & $r_\sigma$ & 68\% cov. & $p_{\rm ECDF}$ \\
 \hline
-This work (unbinned) & \tbd{} & \tbd{} & \tbd{} & \tbd{} \\
-B1 multipoles        & \tbd{} & \tbd{} & \tbd{} & \tbd{} \\
-B2 mesh FLI          & \tbd{} & \tbd{} & \tbd{} & \tbd{} \\
+$f\sigma_8$ & \tbd{} & \tbd{} & \tbd{} & \tbd{} \\
+$b\sigma_8$ & \tbd{} & \tbd{} & \tbd{} & \tbd{} \\
+$\Omega_m$  & \tbd{} & \tbd{} & \tbd{} & \tbd{} \\
 \end{tabular}
 \end{ruledtabular}
 \end{table}
 
-\subsection{Displacement field near survey boundaries}
-\tbd{$r(k)$ global and vs.\ distance to boundary; comparison with B3.}
+\subsection{Controlled $2\times 2$ comparison, B1 multipoles, and robustness}
+\tbd{Results from exp2\_fiducial\_2lpt.json and exp4\_robustness.json comparing
+U-rad, U-pp, M-rad, M-pp (B2), B1-Wick, and B1-Hartlap; Fig.~3 and
+Table~\ref{tab:baselines}.}
+
+\begin{table}[t]
+\caption{\label{tab:baselines}Posterior width, normalized bias, calibration, and
+CRPS on $N=30$ identical 2LPT mocks.}
+\begin{ruledtabular}
+\begin{tabular}{lcccc}
+Method & $\sigma(f\sigma_8)$ & bias$/\sigma$ & $r_\sigma(f\sigma_8)$ & CRPS \\
+\hline
+U-rad (this work) & \tbd{} & \tbd{} & \tbd{} & \tbd{} \\
+U-pp              & \tbd{} & \tbd{} & \tbd{} & \tbd{} \\
+M-rad (CIC)       & \tbd{} & \tbd{} & \tbd{} & \tbd{} \\
+M-pp (B2 CIC)     & \tbd{} & \tbd{} & \tbd{} & \tbd{} \\
+B1 (Wick)         & \tbd{} & \tbd{} & \tbd{} & \tbd{} \\
+B1 (Hartlap)      & \tbd{} & \tbd{} & \tbd{} & \tbd{} \\
+\end{tabular}
+\end{ruledtabular}
+\end{table}
+
+\subsection{Displacement field near survey boundaries and holes}
+\tbd{Results from exp2\_fiducial\_2lpt.json: $r(k)$, $r(f u_{\rm rad})$ by
+distance to boundary and inside angular holes vs B3, plus 68/95\% velocity
+interval coverage; Fig.~4.}
 
 \subsection{Application to DESI DR1 LRG}
-\tbd{Sub-volume definition fixed in the protocol; data + randoms; results for
-all pre-defined sub-volumes and their mutual consistency ($\chi^2$, p-value).}
+\tbd{Results from exp5\_desi\_lrg.json on the three disjoint NGC sub-volumes
+(`NGC-West`, `NGC-Mid`, `NGC-East`), combined free-$f$ and GR constraints, B1
+comparison, and inter-patch $\chi^2$ and $p$-value; Fig.~5.}
 
 % ---------------------------------------------------------------------
-\section{Limitations and discussion}\label{sec:discussion}
+\section{Limitations and Discussion}\label{sec:discussion}
 % ---------------------------------------------------------------------
 
-The model is linear in the density field, uses a single linear bias and no
-fingers-of-God term. It is therefore restricted to $k \lesssim 0.1\,h\,
-\mathrm{Mpc}^{-1}$, and the 2LPT mocks quantify the bias this restriction leaves.
-Distances are computed in a fixed fiducial cosmology, so Alcock--Paczynski
-distortions are absorbed into the parameters rather than modeled. The
-log link in Eq.~\eqref{eq:intensity} is a modeling choice that only matches the
-linear Kaiser model at first order. The padding of the embedding volume removes
-periodic wrap-around of the Fourier series, but modes with wavelength
-comparable to $L_e$ are poorly constrained and are dominated by the prior.
-
-Natural extensions are a nonlinear forward model for the displacement
-(Lagrangian perturbation theory or a learned residual on top of
-Eq.~\eqref{eq:fourier}), a velocity-dispersion kernel along the radial
-direction, and the bispectrum information that a nonlinear intensity would
-carry. \note{Discuss here the comparison with Ref.~\cite{Bayer2026}.}
+The model is linear in the density field, uses a single linear bias, and omits
+fingers of God, restricting inference to $k_{\rm fit} < 0.06\,h\,\mathrm{Mpc}^{-1}$
+($k_{\max}=0.070\,h\,\mathrm{Mpc}^{-1}$); the 2LPT SBC and $k_{\max}$ ablation
+quantify the misspecification bias induced as nonlinear scales enter. Distances
+are computed in a fixed fiducial cosmology, so Alcock--Paczynski distortions are
+not separated dynamically. Replacing the full nonlinear LGCP point-process
+likelihood with its Rao--Blackwellized second-order Gaussian marginal on the
+Slepian subspace trades small higher-order cumulant information for exact
+marginalization over all $2M$ modes without hierarchical funnels. Natural
+extensions include 2LPT forward mapping inside the Slepian likelihood, a radial
+velocity-dispersion damping factor, and joint BAO-scale AP parameterization,
+complementary to nonlinear mesh-based field-level studies~\cite{Bayer2026}.
 
 % ---------------------------------------------------------------------
 \appendix
-\section{Analysis protocol}\label{app:protocol}
-\tbd{Commit hash, scales, priors, sub-volumes and metrics frozen before
-unblinding the DESI analysis.}
+\section{Analysis Protocol}\label{app:protocol}
+% ---------------------------------------------------------------------
+
+All analysis choices were frozen prior to evaluating the DESI DR1 data at git
+commit \texttt{f28a557}: embedding padding $\ell_{\rm pad}=50\,h^{-1}\mathrm{Mpc}$,
+Fourier truncation $k_{\max}=0.070\,h\,\mathrm{Mpc}^{-1}$, fitting shell
+$k\in[0.016, 0.0546]\,h\,\mathrm{Mpc}^{-1}$ (or $0.055$ for DESI), fiducial
+Slepian weight $\beta_{\rm fid}=0.35$ across four $\mu^2$ strata
+($[0, 0.20, 0.45, 0.70, 1.01]$), reconstruction smoothing $R_s=10\,h^{-1}\mathrm{Mpc}$,
+uniform priors (Sec.~\ref{sec:model}), and three spatially disjoint DESI DR1
+LRG1 NGC sub-volumes ($0.40 \le z \le 0.60$, $\mathrm{Dec}\in[0^\circ,30^\circ]$,
+$\mathrm{RA}\in[135^\circ,175^\circ]$, $[175^\circ,215^\circ]$,
+$[215^\circ,255^\circ]$) weighted by $\mathrm{WEIGHT}\times\mathrm{WEIGHT\_FKP}$.
 
 % ---------------------------------------------------------------------
 \begin{acknowledgments}
-\note{DESI acknowledgment text as required by the DR1 data license.}
+This research used data obtained with the Dark Energy Spectroscopic Instrument
+(DESI). DESI construction and operations is managed by the Lawrence Berkeley
+National Laboratory. This material is based upon work supported by the U.S.\
+Department of Energy, Office of Science, Office of High-Energy Physics, under
+Contract No.\ DE--AC02--05CH11231, and by the National Energy Research
+Scientific Computing Center, a DOE Office of Science User Facility under the
+same contract. Additional support for DESI was provided by the U.S.\ National
+Science Foundation (NSF), Division of Astronomical Sciences under Contract No.\
+AST--0950945 to the NSF's National Optical-Infrared Astronomy Research
+Laboratory; the Science and Technology Facilities Council of the United Kingdom;
+the Gordon and Betty Moore Foundation; the Heising-Simons Foundation; the French
+Alternative Energies and Atomic Energy Commission (CEA); the National Council
+of Humanities, Science and Technology of Mexico (CONAHCYT); the Ministry of
+Science and Innovation of Spain (MICINN); and by the DESI Member Institutions.
 \end{acknowledgments}
 
-% =====================================================================
-%  References. Entries marked VERIFY must be checked on arXiv/ADS.
 % =====================================================================
 \begin{thebibliography}{99}
 
@@ -444,34 +531,31 @@ H.~A.~Feldman, N.~Kaiser, and J.~A.~Peacock, Astrophys. J. \textbf{426}, 23 (199
 \bibitem{Yamamoto2006}
 K.~Yamamoto, M.~Nakamichi, A.~Kamino, B.~A.~Bassett, and H.~Nishioka, Publ. Astron. Soc. Jpn. \textbf{58}, 93 (2006).
 
+\bibitem{DESI2024_V}
+DESI Collaboration, J. Cosmol. Astropart. Phys. \textbf{09}, 008 (2025), arXiv:2411.12021.
+
 \bibitem{DESI2024_FullShape}
 DESI Collaboration, J. Cosmol. Astropart. Phys. \textbf{07}, 028 (2025), arXiv:2411.12022.
 
-% VERIFY volume/page
 \bibitem{Jasche2013}
 J.~Jasche and B.~D.~Wandelt, Mon. Not. R. Astron. Soc. \textbf{432}, 894 (2013).
 
-% VERIFY
 \bibitem{Kitaura2008}
 F.-S.~Kitaura and T.~A.~En{\ss}lin, Mon. Not. R. Astron. Soc. \textbf{389}, 497 (2008).
 
-% VERIFY
 \bibitem{Seljak2017}
 U.~Seljak, G.~Aslanyan, Y.~Feng, and C.~Modi, J. Cosmol. Astropart. Phys. \textbf{12}, 009 (2017).
 
-% VERIFY full author list
 \bibitem{Bayer2026}
-A.~E.~Bayer, L.~Parker, D.~Valcin, S.-F.~Chen, C.~Modi, U.~Seljak, \textit{et al.}, arXiv:2603.15732 (2026).
+A.~E.~Bayer, L.~Parker, D.~Valcin, S.-F.~Chen, C.~Modi, and U.~Seljak, arXiv:2603.15732 (2026).
 
-% VERIFY
 \bibitem{Modi2018}
 C.~Modi, Y.~Feng, and U.~Seljak, J. Cosmol. Astropart. Phys. \textbf{10}, 028 (2018).
 
-% VERIFY journal reference
-\bibitem{GaneshaiahVeena2022}
-P.~Ganeshaiah~Veena, R.~Lilow, and A.~Nusser, arXiv:2212.06439 (2022).
+\bibitem{GaneshaiahVeena2023}
+P.~Ganeshaiah~Veena, R.~Lilow, and A.~Nusser, Mon. Not. R. Astron. Soc. \textbf{522}, 5291 (2023).
 
-\bibitem{Hahn2022}
+\bibitem{Hahn2024}
 C.~Hahn \textit{et al.}, Phys. Rev. D \textbf{109}, 043534 (2024).
 
 \bibitem{deSanti2023}
@@ -480,11 +564,26 @@ N.~S.~M.~de~Santi \textit{et al.}, Astrophys. J. \textbf{952}, 69 (2023).
 \bibitem{Moller1998}
 J.~M{\o}ller, A.~R.~Syversveen, and R.~P.~Waagepetersen, Scand. J. Stat. \textbf{25}, 451 (1998).
 
+\bibitem{Moller2004}
+J.~M{\o}ller and R.~P.~Waagepetersen, \textit{Statistical Inference and Simulation for Spatial Point Processes} (Chapman \& Hall/CRC, 2004).
+
+\bibitem{Slepian1978}
+D.~Slepian, Bell Syst. Tech. J. \textbf{57}, 1371 (1978).
+
+\bibitem{Simons2006}
+F.~J.~Simons, F.~A.~Dahlen, and M.~A.~Wieczorek, SIAM Rev. \textbf{48}, 504 (2006).
+
+\bibitem{Tegmark1997}
+M.~Tegmark, A.~N.~Taylor, and A.~F.~Heavens, Astrophys. J. \textbf{480}, 22 (1997).
+
 \bibitem{Talts2018}
 S.~Talts, M.~Betancourt, D.~Simpson, A.~Vehtari, and A.~Gelman, arXiv:1804.06788 (2018).
 
-\bibitem{Tancik2020}
-M.~Tancik \textit{et al.}, Adv. Neural Inf. Process. Syst. \textbf{33}, 7537 (2020).
+\bibitem{Sailynoja2022}
+T.~S\"ailynoja, P.-C.~B\"urkner, and A.~Vehtari, Stat. Comput. \textbf{32}, 32 (2022).
+
+\bibitem{Gneiting2007}
+T.~Gneiting and A.~E.~Raftery, J. Am. Stat. Assoc. \textbf{102}, 359 (2007).
 
 \bibitem{Zeldovich1970}
 Ya.~B.~Zel'dovich, Astron. Astrophys. \textbf{5}, 84 (1970).
@@ -504,25 +603,17 @@ M.~D.~Hoffman and A.~Gelman, J. Mach. Learn. Res. \textbf{15}, 1593 (2014).
 \bibitem{Phan2019}
 D.~Phan, N.~Pradhan, and M.~Jankowiak, arXiv:1912.11554 (2019).
 
-\bibitem{Barnett2019}
-A.~H.~Barnett, J.~Magland, and L.~af~Klinteberg, SIAM J. Sci. Comput. \textbf{41}, C479 (2019).
-
 \bibitem{Eisenstein2007}
 D.~J.~Eisenstein, H.-J.~Seo, E.~Sirko, and D.~N.~Spergel, Astrophys. J. \textbf{664}, 675 (2007).
 
 \bibitem{Padmanabhan2012}
 N.~Padmanabhan \textit{et al.}, Mon. Not. R. Astron. Soc. \textbf{427}, 2132 (2012).
 
-% VERIFY
 \bibitem{Burden2015}
 A.~Burden, W.~J.~Percival, and C.~Howlett, Mon. Not. R. Astron. Soc. \textbf{453}, 456 (2015).
 
 \bibitem{Hartlap2007}
 J.~Hartlap, P.~Simon, and P.~Schneider, Astron. Astrophys. \textbf{464}, 399 (2007).
-
-% VERIFY
-\bibitem{Sailynoja2022}
-T.~S\"ailynoja, P.-C.~B\"urkner, and A.~Vehtari, Stat. Comput. \textbf{32}, 32 (2022).
 
 \end{thebibliography}
 

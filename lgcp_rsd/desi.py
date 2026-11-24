@@ -28,6 +28,19 @@ PREREGISTERED_PATCHES = {
 }
 
 
+def ensure_desi_data(data_dir="data"):
+    """Downloads DESI DR1 LRG NGC clustering galaxy catalog if absent."""
+    data_dir = Path(data_dir)
+    data_dir.mkdir(parents=True, exist_ok=True)
+    fname = "LRG_NGC_clustering.dat.fits"
+    fpath = data_dir / fname
+    if not fpath.exists() or fpath.stat().st_size < 50_000_000:
+        url = f"{DESI_RAN_BASE_URL}/{fname}"
+        print(f"[desi] downloading {url} -> {fpath}", flush=True)
+        urllib.request.urlretrieve(url, str(fpath))
+    return fpath
+
+
 def ensure_desi_randoms(data_dir="data", indices=(0, 1)):
     """Downloads DESI DR1 LRG NGC clustering random FITS files into `data_dir` if absent."""
     data_dir = Path(data_dir)
