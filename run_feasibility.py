@@ -60,7 +60,7 @@ def build_data(gal, ran, sv, emb, kvec, kmag, P, variant, a_spline_r):
     los_mode = "radial" if variant.endswith("rad") else "plane"
     axis_dir = sv.axis
     if variant.startswith("M"):
-        cg, wg, cr, wr = basis.bin_pair_to_mesh(gal, ran, emb, P["cell"])
+        cg, wg, cr, wr = basis.bin_pair_to_mesh(gal, ran, emb, P["cell"], scheme="cic")
     else:
         cg, wg, cr, wr = gal, np.ones(len(gal), dtype=np.float32), ran, np.ones(len(ran), dtype=np.float32)
 
@@ -222,7 +222,8 @@ def main():
             for k, tk in (("om", "om"), ("bs8", "beffs8"), ("fs8", "fs8")):
                 entry["nuts"][k]["pull"] = (entry["nuts"][k]["mean"] - truth[tk]) / entry["nuts"][k]["std"]
         if v == "M-pp":
-            b1 = model.run_b1_multipoles(suff)
+            b1_raw = model.run_b1_multipoles(suff)
+            b1 = {k: b1_raw[k] for k in ("om", "bs8", "fs8")}
             for k, tk in (("om", "om"), ("bs8", "beffs8"), ("fs8", "fs8")):
                 b1[k]["pull"] = (b1[k]["mean"] - truth[tk]) / b1[k]["std"]
             results["variants"]["B1-multipoles"] = {"vi": b1}

@@ -2,11 +2,16 @@
 
 Modules
 -------
-cosmo     : linear P(k), growth D(z), f(z)
-geometry  : cone footprint, holes, radial selection, randoms, alpha(r)/r
-basis     : Fourier basis in an embedding box, Kaiser design matrices, mesh binning (baseline B2)
-mocks     : independent 2LPT + b2 + FoG forward model for validation
-model     : LGCP point-process likelihood (NumPyro), MAP and NUTS helpers
+cosmo       : linear P(k) (no-wiggle and full BAO wiggle), growth D(z), f(z), comoving geometry
+geometry    : cone footprint, holes, radial selection, randoms, alpha(r)/r
+basis       : Fourier basis in an embedding box, Kaiser design matrices, CIC/NGP mesh binning
+mocks       : independent 2LPT + b2 + FoG forward model and Cox point-process sampler
+model       : Rao-Blackwellized Slepian marginal likelihood, Laplace/NUTS, Wiener sampling, B1/B3
+diagnostics : SBC ranks, Sailynoja ECDF bands, CRPS/log-score, r(k) and boundary coverage
+desi        : preregistered DESI DR1 LRG NGC sub-volumes and weighted likelihood pipeline
 """
 
-__version__ = "0.1.0"
+from . import basis, cosmo, desi, diagnostics, geometry, mocks, model
+
+__all__ = ["basis", "cosmo", "desi", "diagnostics", "geometry", "mocks", "model"]
+__version__ = "0.2.0"
