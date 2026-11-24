@@ -117,20 +117,24 @@ def add_random_holes(survey, n_holes, radius_range_deg, rng):
     return survey
 
 
-def alpha_over_r(r_randoms, r_eval, nbins=30, smooth=None):
+def alpha_over_r(r_randoms, r_eval, nbins=30, smooth=None, weights=None):
     """alpha(r)/r with alpha = 2 + dln nbar / dln r, estimated from the randoms.
 
     nbar(r) is proportional to N_r(r) / (r^2 dr) because the angular footprint does not
     depend on r. A smoothing spline is fitted to ln nbar vs ln r on interior bins.
     """
     edges = np.linspace(r_randoms.min(), r_randoms.max(), nbins + 1)
-    cnt, _ = np.histogram(r_randoms, edges)
+    cnt, _ = np.histogram(r_randoms, edges, weights=weights)
     rc = 0.5 * (edges[1:] + edges[:-1])
-    good = cnt > 10
+    good = cnt > 10.0
+    if weights is not None:
+        # Ensure bin weights are positive; fall back to unweighted counts check if weights < 1
+        cnt_raw, _ = np.histogram(r_randoms, edges)
+        good = (cnt > 0.0) & (cnt_raw > 10)
     good[0] = good[-1] = False  # edge bins are biased by the hard cuts
     lnr = np.log(rc[good])
     lnn = np.log(cnt[good] / (rc[good] ** 2))
-    w = np.sqrt(cnt[good])
+    w = np.sqrt(np.maximum(cnt[good], 1.0))
     spl = UnivariateSpline(lnr, lnn, w=w, k=3, s=smooth if smooth is not None else len(lnr))
     lre = np.log(np.clip(r_eval, r_randoms.min(), r_randoms.max()))
     dlnn = spl.derivative()(lre)

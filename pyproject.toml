@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lgcp-rsd"
+version = "0.2.0"
+description = "Unbinned field-level inference of linear redshift-space distortions on galaxy point clouds"
+requires-python = ">=3.10"
+dependencies = [
+    "numpy>=1.26",
+    "scipy>=1.14",
+    "jax>=0.4.30",
+    "jaxlib>=0.4.30",
+    "numpyro>=0.15",
+    "astropy>=6.0",
+    "matplotlib>=3.8",
+]
+
+[project.optional-dependencies]
+cuda12 = ["jax[cuda12]>=0.4.30"]
+dev = ["pytest>=8.0"]
+
+[tool.setuptools.packages.find]
+include = ["lgcp_rsd*"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
