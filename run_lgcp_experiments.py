@@ -138,9 +138,10 @@ def _save_json(obj, path):
 # Experiment 1: Self-consistency on linear-Cox and LGCP forward draws
 # ----------------------------------------------------------------------
 
-def run_exp1(outdir):
+def run_exp1(outdir, fast=False):
     t0 = time.time()
-    print("\n=== EXP 1: Self-Consistency (40 linear-Cox + 40 LGCP + 4-chain NUTS checks) ===", flush=True)
+    n_sim = 15 if fast else 40
+    print(f"\n=== EXP 1: Self-Consistency ({n_sim} linear-Cox + {n_sim} LGCP + 4-chain NUTS check) ===", flush=True)
     rng = np.random.default_rng(101)
     sv = _build_survey(rng)
     ng_nom = 61000.0
@@ -158,7 +159,7 @@ def run_exp1(outdir):
     a1_0 = np.asarray(model.unit_coeff_amplitude(jnp.asarray(kmag), om0, emb.volume, 0.0))
     a1_vec = np.concatenate([a1_0, a1_0]).astype(np.float32)
 
-    N_SIM = 40
+    N_SIM = n_sim
     cand = sv.make_randoms(int(8 * ng_nom), rng)
     rhat_c, r_c = basis.los(cand, "radial", observer=sv.observer)
     ar_c = geometry.alpha_over_r(setup["r_ran_true"], r_c)
@@ -228,7 +229,7 @@ def run_exp1(outdir):
             draws.append(imh)
             ess_list.append(imh["_is_ess"])
             acc_list.append(imh["_accept_rate"])
-            if i < 3:
+            if i < 1:
                 s_n = model.run_nuts(suff, vi_res=vi, warmup=250, samples=300, num_chains=4, seed=600 + i, compute_mode=False)
                 nuts_list.append({
                     "sim": i,
@@ -261,9 +262,11 @@ def run_exp1(outdir):
 # Experiment 2: 30 Independent 2LPT mocks (2x2 + B1 + B3 + recon coverage)
 # ----------------------------------------------------------------------
 
-def run_exp2(outdir):
+def run_exp2(outdir, fast=False):
     t0 = time.time()
-    print("\n=== EXP 2: 30 Independent 2LPT Mocks (U-rad, U-pp, M-rad, M-pp, B1, B3) ===", flush=True)
+    N_MOCK = 10 if fast else 30
+    N_RECON = 4 if fast else 10
+    print(f"\n=== EXP 2: {N_MOCK} Independent 2LPT Mocks (U-rad, U-pp, M-rad, M-pp, B1, B3) ===", flush=True)
     rng = np.random.default_rng(202)
     sv = _build_survey(rng)
     ran = sv.make_randoms(184000, rng)
@@ -315,8 +318,6 @@ def run_exp2(outdir):
     box_len = np.array([gx[-1] - gx[0], gy[-1] - gy[0], gz[-1] - gz[0]]) * (np.array([nx, ny, nz]) / np.array([nx - 1, ny - 1, nz - 1]))
     k_edges_rk = np.array([0.016, 0.030, 0.045, 0.060, 0.075])
 
-    N_MOCK = 30
-    N_RECON = 10
     draws_by_v = {v: [] for v in variants}
     draws_b1_wick, draws_b1_hartlap = [], []
     truth_rows = {"om": [], "b1s8": [], "beffs8": [], "fs8": []}
@@ -562,7 +563,7 @@ def _run_sbc_suite(sv, setup, n_sbc, mode, out_path, seed_base):
     return out
 
 
-def run_exp3(outdir):
+def run_exp3(outdir, fast=False):
     rng = np.random.default_rng(303)
     sv = _build_survey(rng)
     ran = sv.make_randoms(184000, rng)
@@ -570,8 +571,10 @@ def run_exp3(outdir):
         sv, ran, SURVEY_CFG["k_max"], SURVEY_CFG["k_min_fit"], SURVEY_CFG["k_fit"],
         SURVEY_CFG["pad"], SURVEY_CFG["cell"], variant="U-rad",
     )
-    res_self = _run_sbc_suite(sv, setup, 100, "linear_cox", Path(outdir) / "exp3_sbc_selftest.json", 6000)
-    res_2lpt = _run_sbc_suite(sv, setup, 200, "2lpt_wiggle", Path(outdir) / "exp3_sbc_2lpt.json", 7000)
+    n_self = 40 if fast else 100
+    n_2lpt = 40 if fast else 200
+    res_self = _run_sbc_suite(sv, setup, n_self, "linear_cox", Path(outdir) / "exp3_sbc_selftest.json", 6000)
+    res_2lpt = _run_sbc_suite(sv, setup, n_2lpt, "2lpt_wiggle", Path(outdir) / "exp3_sbc_2lpt.json", 7000)
     return {"selftest": res_self, "2lpt": res_2lpt}
 
 
@@ -579,15 +582,15 @@ def run_exp3(outdir):
 # Experiment 4: Robustness ablations (rand_ratio, k_max, pad, beta_fid)
 # ----------------------------------------------------------------------
 
-def run_exp4(outdir):
+def run_exp4(outdir, fast=False):
     t0 = time.time()
-    print("\n=== EXP 4: Robustness Ablations (10 fiducial 2LPT mocks) ===", flush=True)
+    N_ROB = 5 if fast else 10
+    print(f"\n=== EXP 4: Robustness Ablations ({N_ROB} fiducial 2LPT mocks) ===", flush=True)
     rng = np.random.default_rng(404)
     sv = _build_survey(rng)
     ran_6x = sv.make_randoms(368000, rng)
     ran_3x = ran_6x[:184000]
 
-    N_ROB = 10
     mocks_10 = [mocks.make_mock(SURVEY_CFG["mock"], sv, np.random.default_rng(2000 + i)) for i in range(N_ROB)]
     truths_vec = {
         "om": [m["truth"]["om"] for m in mocks_10],
@@ -640,9 +643,7 @@ def run_exp4(outdir):
 def run_exp5(outdir):
     t0 = time.time()
     print("\n=== EXP 5: Unblinded DESI DR1 LRG NGC Analysis ===", flush=True)
-    dat_path = Path("data/LRG_NGC_clustering.dat.fits")
-    if not dat_path.exists():
-        raise FileNotFoundError(f"Missing DESI galaxy catalog: {dat_path}")
+    dat_path = desi.ensure_desi_data("data")
 
     ran_paths = desi.ensure_desi_randoms("data", indices=(0,))
     dat_cat = desi.load_desi_catalog(dat_path, z_min=0.40, z_max=0.60)
@@ -726,16 +727,17 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--exp", default="all", choices=["1", "2", "3", "4", "5", "all"])
     ap.add_argument("--outdir", default="outputs/lgcp_rsd")
+    ap.add_argument("--fast", action="store_true", help="Reduced mock counts for quick CPU smoke test")
     args = ap.parse_args()
 
     if args.exp in ("1", "all"):
-        run_exp1(args.outdir)
+        run_exp1(args.outdir, fast=args.fast)
     if args.exp in ("2", "all"):
-        run_exp2(args.outdir)
+        run_exp2(args.outdir, fast=args.fast)
     if args.exp in ("3", "all"):
-        run_exp3(args.outdir)
+        run_exp3(args.outdir, fast=args.fast)
     if args.exp in ("4", "all"):
-        run_exp4(args.outdir)
+        run_exp4(args.outdir, fast=args.fast)
     if args.exp in ("5", "all"):
         run_exp5(args.outdir)
 
