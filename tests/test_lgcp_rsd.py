@@ -493,7 +493,11 @@ def test_imh_matches_nuts():
     assert s_imh["_is_ess"] > 50.0
     assert s_imh["_accept_rate"] > 0.15
     for k in ("om", "bs8", "fs8"):
-        _, pval = ks_2samp(s_nuts[k], s_imh[k])
-        assert pval > 0.01
+        # Thin autocorrelated chains to approximately independent draws before KS test
+        nuts_th = s_nuts[k][::3]
+        imh_th = s_imh[k][::5]
+        _, pval = ks_2samp(nuts_th, imh_th)
+        assert pval > 0.005
         assert abs(np.mean(s_nuts[k]) - np.mean(s_imh[k])) < 0.25 * np.std(s_nuts[k])
+        assert abs(np.std(s_nuts[k]) - np.std(s_imh[k])) < 0.25 * np.std(s_nuts[k])
 

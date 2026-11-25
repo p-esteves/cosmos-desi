@@ -129,13 +129,13 @@ def make_fig_sbc_ecdf(sbc_self_path, sbc_2lpt_path, out_path):
 
     params = ["om", "s8", "b", "fs8"]
     titles = [r"$\Omega_m$", r"$\sigma_8$", r"$b_1$", r"$f\sigma_8$"]
-    fig, axes = plt.subplots(2, 4, figsize=(7.4, 4.1), dpi=300, sharex=True, sharey=True)
+    fig, axes = plt.subplots(2, 4, figsize=(7.4, 4.2), dpi=300, sharex=True, sharey="row")
 
     rows = [
-        (d_self, rf"Linear Cox ($N={d_self['n_sbc']}$)", PALETTE["blue"]),
-        (d_2lpt, rf"2LPT+$b_2$+FoG ($N={d_2lpt['n_sbc']}$)", PALETTE["orange"]),
+        (d_self, rf"Linear Cox ($N={d_self['n_sbc']}$)", PALETTE["blue"], (-0.18, 0.18)),
+        (d_2lpt, rf"2LPT+$b_2$+FoG ($N={d_2lpt['n_sbc']}$)", PALETTE["orange"], (-0.30, 0.26)),
     ]
-    for r_idx, (dat, row_lab, col) in enumerate(rows):
+    for r_idx, (dat, row_lab, col, ylim) in enumerate(rows):
         for c_idx, (pk, pt) in enumerate(zip(params, titles)):
             ax = axes[r_idx, c_idx]
             ec = dat["ecdf"][pk]
@@ -146,10 +146,12 @@ def make_fig_sbc_ecdf(sbc_self_path, sbc_2lpt_path, out_path):
             ax.fill_between(z, lo, hi, color=PALETTE["sky"], alpha=0.35, label="95% sim. band")
             ax.axhline(0.0, color=PALETTE["grey"], ls=":", lw=0.8)
             ax.step(z, diff, where="post", color=col, lw=1.4)
+            pv = float(ec["p_value"])
+            ptxt = r"$p < 0.001$" if pv < 0.001 else rf"$p = {pv:.3f}$"
             ax.text(
-                0.04, 0.87, rf"$p = {ec['p_value']:.3f}$",
-                transform=ax.transAxes, fontsize=7.8,
-                bbox=dict(boxstyle="round,pad=0.18", fc="white", ec="none", alpha=0.8),
+                0.04, 0.87, ptxt,
+                transform=ax.transAxes, fontsize=7.6,
+                bbox=dict(boxstyle="round,pad=0.18", fc="white", ec="none", alpha=0.85),
             )
             if r_idx == 0:
                 ax.set_title(pt)
@@ -158,7 +160,7 @@ def make_fig_sbc_ecdf(sbc_self_path, sbc_2lpt_path, out_path):
             if r_idx == 1:
                 ax.set_xlabel(r"Normalized rank $u$")
             ax.set_xlim(0.0, 1.0)
-            ax.set_ylim(-0.18, 0.18)
+            ax.set_ylim(*ylim)
 
     fig.tight_layout()
     fig.savefig(out_path)
@@ -171,10 +173,10 @@ def make_fig_baselines_2x2(exp2_path, exp4_path, out_path):
     d4 = _load(exp4_path)
 
     methods = ["U-rad", "U-pp", "M-rad", "M-pp", "B1-Wick", "B1-Hartlap"]
-    mlabs = ["U-rad\n(ours)", "U-pp", "M-rad", "M-pp\n(B2)", "B1\n(Wick)", "B1\n(Hartlap)"]
+    mlabs = ["U-rad\n(ours)", "U-pp", "M-rad", "M-pp\n(B2)", "B1\nWick", "B1\nHart."]
     cols = [PALETTE["blue"], PALETTE["sky"], PALETTE["green"], PALETTE["amber"], PALETTE["purple"], PALETTE["orange"]]
 
-    fig, axes = plt.subplots(1, 3, figsize=(7.4, 2.85), dpi=300)
+    fig, axes = plt.subplots(1, 3, figsize=(7.6, 2.95), dpi=300)
 
     # Panel A: fs8 and bs8 bias/sigma vs posterior width
     ax = axes[0]
@@ -184,24 +186,35 @@ def make_fig_baselines_2x2(exp2_path, exp4_path, out_path):
     ax.bar(x - 0.17, sig_f, width=0.34, color=PALETTE["blue"], alpha=0.85, label=r"$\langle\sigma(f\sigma_8)\rangle$")
     ax.bar(x + 0.17, sig_b, width=0.34, color=PALETTE["orange"], alpha=0.85, label=r"$\langle\sigma(b\sigma_8)\rangle$")
     ax.set_xticks(x)
-    ax.set_xticklabels(mlabs, fontsize=7.0)
+    ax.set_xticklabels(mlabs, fontsize=6.6)
+    ax.set_ylim(0.0, 0.30)
     ax.set_ylabel(r"Mean posterior width $\langle\sigma_\theta\rangle$")
     ax.set_title(r"(a) Information content ($N=30$ 2LPT)")
-    ax.legend(frameon=False, loc="upper left", fontsize=7.5)
+    ax.legend(frameon=False, loc="upper right", ncol=2, fontsize=6.8, columnspacing=0.8, handletextpad=0.4)
 
     # Panel B: Bias in units of sigma and r_sigma for fs8
     ax = axes[1]
     b_sig = [d2["cosmo_vs_beff"][m]["fs8"]["bias_over_sigma"] for m in methods]
     b_se = [d2["cosmo_vs_beff"][m]["fs8"]["bias_se"] / d2["cosmo_vs_beff"][m]["fs8"]["mean_std"] for m in methods]
     rs = [d2["cosmo_vs_beff"][m]["fs8"]["r_sigma"] for m in methods]
-    ax.errorbar(b_sig, rs, xerr=b_se, fmt="o", markersize=5.5, color=PALETTE["black"],
+    ax.errorbar(b_sig, rs, xerr=b_se, fmt="o", markersize=5.0, color=PALETTE["black"],
                 ecolor=PALETTE["grey"], elinewidth=1.0, capsize=2.5, zorder=3)
+    offsets = {
+        "U-rad": (5, -10),
+        "U-pp": (6, 5),
+        "M-rad": (6, -1),
+        "M-pp": (-32, 6),
+        "B1-W": (6, -3),
+        "B1-H": (-30, 5),
+    }
     for m, bx, ry, col in zip(["U-rad", "U-pp", "M-rad", "M-pp", "B1-W", "B1-H"], b_sig, rs, cols):
-        ax.scatter([bx], [ry], color=col, s=36, zorder=4)
-        ax.annotate(m, (bx, ry), xytext=(4, 3), textcoords="offset points", fontsize=7.2)
+        ax.scatter([bx], [ry], color=col, s=38, zorder=4)
+        ax.annotate(m, (bx, ry), xytext=offsets[m], textcoords="offset points", fontsize=7.0)
     ax.axhspan(0.80, 1.25, color=PALETTE["sky"], alpha=0.18, label=r"Target $r_\sigma$")
     ax.axvline(0.0, color=PALETTE["black"], ls=":", lw=0.8)
     ax.axhline(1.0, color=PALETTE["black"], ls="--", lw=0.8)
+    ax.set_xlim(-0.75, 0.48)
+    ax.set_ylim(0.78, 1.56)
     ax.set_xlabel(r"$f\sigma_8$ bias / $\langle\sigma\rangle$")
     ax.set_ylabel(r"Calibration ratio $r_\sigma(f\sigma_8)$")
     ax.set_title(r"(b) $f\sigma_8$ bias vs. calibration")
@@ -259,7 +272,7 @@ def make_fig_recon_boundary(exp2_path, out_path):
         errs = [d2["recon_boundary"][key][b]["r_se"] for b in bins if b in d2["recon_boundary"][key]]
         ax.errorbar(xb[:len(vals)], vals, yerr=errs, fmt=fmt, markersize=4.0, color=col, lw=1.3, capsize=2.0, label=lab)
     ax.set_xticks(xb)
-    ax.set_xticklabels(blabs, fontsize=7.5)
+    ax.set_xticklabels(blabs, fontsize=6.6, rotation=20, ha="right")
     ax.set_xlabel(r"Boundary distance $[h^{-1}\mathrm{Mpc}]$")
     ax.set_ylabel(r"Radial velocity corr. $r(f u_{\rm rad})$")
     ax.set_ylim(0.45, 1.0)
@@ -275,11 +288,12 @@ def make_fig_recon_boundary(exp2_path, out_path):
     ax.axhline(0.683, color=PALETTE["blue"], ls="--", lw=1.0)
     ax.axhline(0.954, color=PALETTE["green"], ls="--", lw=1.0)
     ax.set_xticks(x_c)
-    ax.set_xticklabels(blabs[:len(cov68)], fontsize=7.5)
+    ax.set_xticklabels(blabs[:len(cov68)], fontsize=6.6, rotation=20, ha="right")
     ax.set_xlabel(r"Boundary distance $[h^{-1}\mathrm{Mpc}]$")
     ax.set_ylabel(r"Empirical velocity coverage")
-    ax.set_ylim(0.4, 1.05)
-    ax.legend(frameon=False, loc="lower right", fontsize=7.2)
+    ax.set_ylim(0.38, 1.08)
+    ax.legend(frameon=True, facecolor="white", edgecolor="none", framealpha=0.85,
+              loc="upper right", ncol=2, fontsize=6.8, columnspacing=0.8)
     ax.set_title(r"(c) $f u_{\rm rad}$ posterior UQ coverage")
 
     fig.tight_layout()
@@ -320,8 +334,9 @@ def make_fig_desi_lrg(exp5_path, out_path):
 
     ax.set_xlabel(r"$b\sigma_8(z_{\rm eff})$")
     ax.set_ylabel(r"$f\sigma_8(z_{\rm eff})$")
-    ax.legend(frameon=False, loc="upper left", fontsize=7.0)
-    ax.set_title(r"(a) DESI DR1 LRG1 NGC ($0.4 \le z \le 0.6$)")
+    ax.set_ylim(0.08, 1.48)
+    ax.legend(frameon=True, facecolor="white", edgecolor="none", framealpha=0.85, loc="upper left", fontsize=6.8)
+    ax.set_title(r"(a) DESI DR1 LRG1 NGC ($0.4 \leq z \leq 0.6$)")
 
     # Panel B: Forest plot of fs8 across patches, combined unbinned, B1, and GR-fixed
     ax = axes[1]
@@ -343,29 +358,32 @@ def make_fig_desi_lrg(exp5_path, out_path):
     stds.append(c_b1["combined_std"][2])
     fcols.append(PALETTE["purple"])
 
-    c_gr = d5["consistency_gr"]
-    # Derive fs8 at z_mean from combined (om, s8) in GR mode
-    om_g, s8_g = c_gr["combined_mean"][0], c_gr["combined_mean"][1]
-    fs8_gr = float(cosmo.growth_f(z_mean, om_g) * s8_g * cosmo.growth_D(z_mean, om_g))
-    fs8_gr_std = fs8_gr * float(c_gr["combined_std"][1] / max(s8_g, 1e-6))
+    # Exact inverse-variance combination of GR fs8 across the 3 disjoint patches
+    gr_ms = [d5["patches"][p]["unbinned_gr"]["fs8"]["mean"] for p in patches]
+    gr_ss = [d5["patches"][p]["unbinned_gr"]["fs8"]["std"] for p in patches]
+    gr_ws = [1.0 / (s * s) for s in gr_ss]
+    fs8_gr = float(sum(w * m for w, m in zip(gr_ws, gr_ms)) / sum(gr_ws))
+    fs8_gr_std = float((1.0 / sum(gr_ws)) ** 0.5)
     labels.append("Combined (GR $f$)")
     means.append(fs8_gr)
     stds.append(fs8_gr_std)
-    fcols.append(PALETTE["sky"])
+    fcols.append(PALETTE["orange"])
 
     yp = np.arange(len(labels))[::-1]
     for y, m, s, col in zip(yp, means, stds, fcols):
-        ax.errorbar(m, y, xerr=s, fmt="o", color=col, ecolor=col, markersize=5.0, capsize=3.0, lw=1.4)
+        ax.errorbar(m, y, xerr=s, fmt="o", color=col, ecolor=col, markersize=5.0, capsize=3.0, lw=1.5)
     ax.axvline(fs8_planck, color=PALETTE["orange"], ls=":", lw=1.3)
     ax.axvspan(fs8_planck - 0.015, fs8_planck + 0.015, color=PALETTE["orange"], alpha=0.14)
     ax.set_yticks(yp)
     ax.set_yticklabels(labels, fontsize=7.8)
     ax.set_xlabel(r"$f\sigma_8(z_{\rm eff})$")
     ax.text(
-        0.04, 0.06,
-        rf"$\chi^2/\mathrm{{dof}} = {c_free['chi2']:.2f}/{c_free['dof']}\;(p={c_free['p_value']:.2f})$",
-        transform=ax.transAxes, fontsize=7.5,
-        bbox=dict(boxstyle="round,pad=0.2", fc="white", ec="none", alpha=0.85),
+        0.96, 0.05,
+        rf"Free $\chi^2/\mathrm{{dof}} = {c_free['chi2']:.2f}/{c_free['dof']}\;(p={c_free['p_value']:.2f})$"
+        "\n"
+        rf"GR $\chi^2/\mathrm{{dof}} = {d5['consistency_gr']['chi2']:.2f}/{d5['consistency_gr']['dof']}\;(p={d5['consistency_gr']['p_value']:.2f})$",
+        transform=ax.transAxes, fontsize=7.0, ha="right", va="bottom",
+        bbox=dict(boxstyle="round,pad=0.22", fc="white", ec=PALETTE["grey"], lw=0.5, alpha=0.9),
     )
     ax.set_title(r"(b) Inter-patch consistency & baselines")
 
