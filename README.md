@@ -1,4 +1,4 @@
-# Unbinned Field-Level RSD Inference (`lgcp_rsd`)
+# A Mesh-Free Point-Process Likelihood for Linear Field-Level Redshift-Space Distortion Inference (`lgcp_rsd`)
 
 Mesh-free Bayesian field-level inference of redshift-space distortions (RSD) from unbinned 3D galaxy catalogs, using an exact radial Kaiser operator, spatial point-process sufficient statistics via Campbell's theorem, and analytical Rao--Blackwellized marginalization on a $\mu^2$-stratified Slepian basis.
 

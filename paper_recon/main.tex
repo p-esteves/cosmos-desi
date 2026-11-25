@@ -3,7 +3,7 @@
 %  All experiments executed on NVIDIA A100 (JAX 0.11.1); protocol frozen
 %  at commit f28a557 prior to DESI DR1 unblinding.
 % =====================================================================
-\documentclass[aps,prd,twocolumn,superscriptaddress,nofootinbib]{revtex4-2}
+\documentclass[aps,prd,twocolumn,superscriptaddress,nofootinbib,showkeys]{revtex4-2}
 
 \usepackage[T1]{fontenc}
 \usepackage{lmodern}
@@ -22,8 +22,7 @@
 
 \begin{document}
 
-\title{Unbinned field-level inference of redshift-space distortions:\\
-a Rao--Blackwellized Slepian point-process model with exact radial line of sight}
+\title{A mesh-free point-process likelihood for linear field-level redshift-space distortion inference}
 
 \author{Pietro de Oliveira Esteves}
 \affiliation{Department of Statistics and Applied Mathematics, Federal University of Cear\'a (UFC), Fortaleza, Brazil}
@@ -80,6 +79,8 @@ $f\sigma_8 = 0.503 \pm 0.076$ under general relativity, $0.37\sigma$ from the
 Planck 2018 $\Lambda$CDM prediction, with consistent sub-volumes
 ($\chi^2/\mathrm{dof} = 1.84/6$ and $0.57/6$).
 \end{abstract}
+
+\keywords{Large-scale structure of the universe; Redshift surveys; Cosmological parameters; Astrostatistics techniques; Spatial point processes; Markov chain Monte Carlo}
 
 \maketitle
 
@@ -848,6 +849,12 @@ cross-check from three to one catalog per forward model) and commit
 \texttt{7866aef} (slicing the $3\times 3$ $(\Omega_m,\sigma_8,b)$ block of the
 $5\times 5$ GR covariance matrix when computing the inter-patch $\chi^2$ in
 Exp.~5).
+
+\paragraph*{Data and code availability.}
+All analysis code, unit tests, saved experimental outputs, and figure scripts
+are publicly available at \url{https://github.com/p-esteves/cosmos-desi}. The
+DESI DR1 LSS clustering catalogs (\texttt{v1.5}) are publicly available from
+the DESI Data Portal at \url{https://data.desi.lbl.gov/public/dr1/}.
 
 % ---------------------------------------------------------------------
 \begin{acknowledgments}
