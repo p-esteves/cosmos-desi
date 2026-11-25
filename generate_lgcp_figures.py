@@ -82,13 +82,16 @@ def make_fig_slepian_spectrum(exp1_path, out_path):
         frac = (np.arange(len(ew_a)) + 0.5) / len(ew_a)
         ax.plot(frac, ew_a / max(ew_a[0], 1e-12), label=lab, color=col, lw=1.4)
     ax.axvline(d["f_vol"], color=PALETTE["black"], ls="--", lw=1.0,
-               label=rf"Shannon cut $f_{{\rm vol}} = {d['f_vol']:.2f}$")
+               label=rf"Shannon cut ($f_{{\rm vol}} = {d['f_vol']:.2f}$)")
     ax.set_xlabel(r"Normalized Slepian mode index $k / N_{\rm stratum}$")
     ax.set_ylabel(r"Normalized concentration $\lambda_k / \lambda_1$")
     ax.set_yscale("log")
-    ax.set_ylim(1e-5, 1.4)
+    ax.set_ylim(1e-5, 1.5)
     ax.set_xlim(0.0, 1.0)
-    ax.legend(frameon=False, loc="lower left", fontsize=7.5)
+    ax.legend(
+        frameon=True, facecolor="white", edgecolor="none", framealpha=0.92,
+        loc="lower left", fontsize=7.0, handlelength=1.8, borderpad=0.35,
+    )
     ax.set_title(r"(a) $\mu^2$-stratified Slepian spectrum")
 
     # Panel B: Self-consistency r_sigma and 68% coverage
@@ -199,17 +202,20 @@ def make_fig_baselines_2x2(exp2_path, exp4_path, out_path):
     rs = [d2["cosmo_vs_beff"][m]["fs8"]["r_sigma"] for m in methods]
     ax.errorbar(b_sig, rs, xerr=b_se, fmt="o", markersize=5.0, color=PALETTE["black"],
                 ecolor=PALETTE["grey"], elinewidth=1.0, capsize=2.5, zorder=3)
-    offsets = {
-        "U-rad": (5, -10),
-        "U-pp": (6, 5),
-        "M-rad": (6, -1),
-        "M-pp": (-32, 6),
-        "B1-W": (6, -3),
-        "B1-H": (-30, 5),
+    # Place labels cleanly in empty regions with thin leader lines where dots cluster
+    label_pos = {
+        "B1-W": (-0.08, 1.48, "left", False),
+        "M-pp": (-0.54, 1.15, "left", True),
+        "U-pp": (0.14, 1.17, "left", True),
+        "B1-H": (-0.56, 0.94, "left", True),
+        "M-rad": (-0.30, 0.84, "left", True),
+        "U-rad": (0.15, 0.84, "left", True),
     }
     for m, bx, ry, col in zip(["U-rad", "U-pp", "M-rad", "M-pp", "B1-W", "B1-H"], b_sig, rs, cols):
         ax.scatter([bx], [ry], color=col, s=38, zorder=4)
-        ax.annotate(m, (bx, ry), xytext=offsets[m], textcoords="offset points", fontsize=7.0)
+        lx, ly, ha, use_arrow = label_pos[m]
+        kw = dict(arrowprops=dict(arrowstyle="-", color=PALETTE["grey"], lw=0.6, shrinkA=1, shrinkB=4)) if use_arrow else {}
+        ax.annotate(m, xy=(bx, ry), xytext=(lx, ly), fontsize=7.0, ha=ha, va="center", **kw)
     ax.axhspan(0.80, 1.25, color=PALETTE["sky"], alpha=0.18, label=r"Target $r_\sigma$")
     ax.axvline(0.0, color=PALETTE["black"], ls=":", lw=0.8)
     ax.axhline(1.0, color=PALETTE["black"], ls="--", lw=0.8)
@@ -276,7 +282,7 @@ def make_fig_recon_boundary(exp2_path, out_path):
     ax.set_xlabel(r"Boundary distance $[h^{-1}\mathrm{Mpc}]$")
     ax.set_ylabel(r"Radial velocity corr. $r(f u_{\rm rad})$")
     ax.set_ylim(0.45, 1.0)
-    ax.set_title(r"(b) Boundary & mask-hole accuracy")
+    ax.set_title(r"(b) Boundary & hole accuracy")
 
     # Panel C: Posterior coverage of U-rad displacement draws
     ax = axes[2]
@@ -334,8 +340,11 @@ def make_fig_desi_lrg(exp5_path, out_path):
 
     ax.set_xlabel(r"$b\sigma_8(z_{\rm eff})$")
     ax.set_ylabel(r"$f\sigma_8(z_{\rm eff})$")
-    ax.set_ylim(0.08, 1.48)
-    ax.legend(frameon=True, facecolor="white", edgecolor="none", framealpha=0.85, loc="upper left", fontsize=6.8)
+    ax.set_ylim(0.08, 1.66)
+    ax.legend(
+        frameon=True, facecolor="white", edgecolor="none", framealpha=0.92,
+        loc="upper left", fontsize=6.7, borderpad=0.3, labelspacing=0.3,
+    )
     ax.set_title(r"(a) DESI DR1 LRG1 NGC ($0.4 \leq z \leq 0.6$)")
 
     # Panel B: Forest plot of fs8 across patches, combined unbinned, B1, and GR-fixed
