@@ -696,7 +696,7 @@ def run_exp5(outdir):
     )
     cons_gr = diagnostics.interpatch_consistency(
         [[patch_results[n]["unbinned_gr"][k]["mean"] for k in ("om", "s8", "b")] for n in names],
-        [patch_results[n]["unbinned_gr"]["cov"] for n in names],
+        [np.asarray(patch_results[n]["unbinned_gr"]["cov"], dtype=np.float64)[:3, :3] for n in names],
     )
     cons_b1 = diagnostics.interpatch_consistency(
         [[patch_results[n]["b1_free"][k]["mean"] for k in ("om", "bs8", "fs8")] for n in names],
