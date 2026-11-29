@@ -111,23 +111,86 @@ def eval_kaiser_field(points, emb, kvec, kmag, rhat, a_over_r, c1, bs8, fs8, dty
     return out
 
 
-def accumulate_catalog_vectors(points, weights, emb, kvec, kmag, rhat, a_over_r, dtype=np.float32, chunk=4096):
-    """Computes d_sum = D^T w and e_sum = E^T w in O(chunk * M) memory without allocating (N, 2M)."""
+def make_radial_shell_edges(r_randoms, n_shells, weights=None):
+    """Computes `n_shells - 1` interior radial quantile edges partitioning `r_randoms`
+    into `n_shells` equal-weight radial shells for the Radial Integral Constraint (RIC).
+
+    Returns `None` when `n_shells <= 1` (standard rank-1 global integral constraint).
+    """
+    n_shells = int(n_shells)
+    if n_shells <= 1:
+        return None
+    r = np.asarray(r_randoms, dtype=np.float64)
+    probs = np.linspace(0.0, 1.0, n_shells + 1)[1:-1]
+    if weights is None:
+        return np.quantile(r, probs)
+    w = np.asarray(weights, dtype=np.float64)
+    order = np.argsort(r)
+    r_s = r[order]
+    cdf = np.cumsum(w[order])
+    cdf /= max(float(cdf[-1]), 1e-12)
+    return np.interp(probs, cdf, r_s)
+
+
+def _shell_indices(r, shell_edges):
+    """Maps radii `r` to integer shell indices in {0, ..., len(shell_edges)}."""
+    return np.searchsorted(np.asarray(shell_edges, dtype=np.float64), np.asarray(r, dtype=np.float64), side="right")
+
+
+def accumulate_catalog_vectors(
+    points, weights, emb, kvec, kmag, rhat, a_over_r, dtype=np.float32, chunk=4096,
+    r=None, shell_edges=None,
+):
+    """Computes d_sum = D^T w and e_sum = E^T w in O(chunk * M) memory without allocating (N, 2M).
+
+    When `shell_edges` (shape `(B-1,)`) and radial distances `r` are provided, also accumulates
+    per-shell vectors and returns `(d_sum, e_sum, shell_info)` for the Radial Integral Constraint.
+    """
     N, M = points.shape[0], kvec.shape[0]
     d_sum = np.zeros(2 * M, dtype=np.float64)
     e_sum = np.zeros(2 * M, dtype=np.float64)
     w_f = np.asarray(weights, dtype=np.float64)
+    use_shells = shell_edges is not None
+    if use_shells:
+        if r is None:
+            raise ValueError("`r` is required when `shell_edges` is provided.")
+        s_idx_all = _shell_indices(r, shell_edges)
+        n_sh = len(shell_edges) + 1
+        d_sh = np.zeros((n_sh, 2 * M), dtype=np.float64)
+        e_sh = np.zeros((n_sh, 2 * M), dtype=np.float64)
+        w_sh = np.zeros(n_sh, dtype=np.float64)
+
     for s in range(0, N, chunk):
         e = min(N, s + chunk)
         D_ch, E_ch = design_matrices(points[s:e], emb, kvec, kmag, rhat[s:e], a_over_r[s:e], dtype=dtype, chunk=chunk)
         w_ch = w_f[s:e]
-        d_sum += D_ch.astype(np.float64).T @ w_ch
-        e_sum += E_ch.astype(np.float64).T @ w_ch
-    return d_sum, e_sum
+        D64 = D_ch.astype(np.float64)
+        E64 = E_ch.astype(np.float64)
+        d_sum += D64.T @ w_ch
+        e_sum += E64.T @ w_ch
+        if use_shells:
+            s_ch = s_idx_all[s:e]
+            for b in range(n_sh):
+                mb = s_ch == b
+                if np.any(mb):
+                    wb = w_ch[mb]
+                    w_sh[b] += float(np.sum(wb))
+                    d_sh[b] += D64[mb].T @ wb
+                    e_sh[b] += E64[mb].T @ wb
+
+    if not use_shells:
+        return d_sum, e_sum
+    shell_info = {
+        "d_shells": d_sh,
+        "e_shells": e_sh,
+        "w_shells": w_sh,
+        "shell_edges": np.asarray(shell_edges, dtype=np.float64),
+    }
+    return d_sum, e_sum, shell_info
 
 
 def _accumulate_moments_core(points, weights, emb, kvec, kmag, rhat, a_over_r, dtype=np.float32, chunk=4096,
-                             include_w2=False):
+                             include_w2=False, r=None, shell_edges=None):
     """Shared float64 accumulator for weighted first and second Kaiser design moments."""
     N, M = points.shape[0], kvec.shape[0]
     M2 = 2 * M
@@ -145,12 +208,28 @@ def _accumulate_moments_core(points, weights, emb, kvec, kmag, rhat, a_over_r, d
         M_DE2 = np.zeros((M2, M2), dtype=np.float64)
         M_EE2 = np.zeros((M2, M2), dtype=np.float64)
 
+    use_shells = shell_edges is not None
+    if use_shells:
+        if r is None:
+            raise ValueError("`r` is required when `shell_edges` is provided.")
+        s_idx_all = _shell_indices(r, shell_edges)
+        n_sh = len(shell_edges) + 1
+        d_r_sh = np.zeros((n_sh, M2), dtype=np.float64)
+        e_r_sh = np.zeros((n_sh, M2), dtype=np.float64)
+        nr_w_sh = np.zeros(n_sh, dtype=np.float64)
+        if include_w2:
+            d_r2_sh = np.zeros((n_sh, M2), dtype=np.float64)
+            e_r2_sh = np.zeros((n_sh, M2), dtype=np.float64)
+            w2_sh = np.zeros(n_sh, dtype=np.float64)
+
     for s in range(0, N, chunk):
         e = min(N, s + chunk)
         D_ch, E_ch = design_matrices(points[s:e], emb, kvec, kmag, rhat[s:e], a_over_r[s:e], dtype=dtype, chunk=chunk)
         w_ch = w_all[s:e]
-        d_sum += D_ch.astype(np.float64).T @ w_ch
-        e_sum += E_ch.astype(np.float64).T @ w_ch
+        D64 = D_ch.astype(np.float64)
+        E64 = E_ch.astype(np.float64)
+        d_sum += D64.T @ w_ch
+        e_sum += E64.T @ w_ch
         sw = np.sqrt(w_ch)[:, None]
         if dtype == np.float32:
             sw32 = sw.astype(np.float32)
@@ -160,8 +239,6 @@ def _accumulate_moments_core(points, weights, emb, kvec, kmag, rhat, a_over_r, d
             M_DE += (Dw.T @ Ew).astype(np.float64)
             M_EE += (Ew.T @ Ew).astype(np.float64)
         else:
-            D64 = D_ch.astype(np.float64)
-            E64 = E_ch.astype(np.float64)
             Dw = D64 * sw
             Ew = E64 * sw
             M_DD += Dw.T @ Dw
@@ -169,8 +246,8 @@ def _accumulate_moments_core(points, weights, emb, kvec, kmag, rhat, a_over_r, d
             M_EE += Ew.T @ Ew
         if include_w2:
             w2_ch = w_ch ** 2
-            d_sum2 += D_ch.astype(np.float64).T @ w2_ch
-            e_sum2 += E_ch.astype(np.float64).T @ w2_ch
+            d_sum2 += D64.T @ w2_ch
+            e_sum2 += E64.T @ w2_ch
             if dtype == np.float32:
                 w32 = w_ch.astype(np.float32)[:, None]
                 Dw2 = D_ch * w32
@@ -179,14 +256,43 @@ def _accumulate_moments_core(points, weights, emb, kvec, kmag, rhat, a_over_r, d
                 M_DE2 += (Dw2.T @ Ew2).astype(np.float64)
                 M_EE2 += (Ew2.T @ Ew2).astype(np.float64)
             else:
-                Dw2 = D_ch.astype(np.float64) * w_ch[:, None]
-                Ew2 = E_ch.astype(np.float64) * w_ch[:, None]
+                Dw2 = D64 * w_ch[:, None]
+                Ew2 = E64 * w_ch[:, None]
                 M_DD2 += Dw2.T @ Dw2
                 M_DE2 += Dw2.T @ Ew2
                 M_EE2 += Ew2.T @ Ew2
+        if use_shells:
+            s_ch = s_idx_all[s:e]
+            for b in range(n_sh):
+                mb = s_ch == b
+                if np.any(mb):
+                    wb = w_ch[mb]
+                    nr_w_sh[b] += float(np.sum(wb))
+                    d_r_sh[b] += D64[mb].T @ wb
+                    e_r_sh[b] += E64[mb].T @ wb
+                    if include_w2:
+                        w2b = wb ** 2
+                        w2_sh[b] += float(np.sum(w2b))
+                        d_r2_sh[b] += D64[mb].T @ w2b
+                        e_r2_sh[b] += E64[mb].T @ w2b
 
-    if not include_w2:
+    ric_info = None
+    if use_shells:
+        ric_info = {
+            "d_r_shells": d_r_sh,
+            "e_r_shells": e_r_sh,
+            "nr_w_shells": nr_w_sh,
+            "shell_edges": np.asarray(shell_edges, dtype=np.float64),
+        }
+        if include_w2:
+            ric_info["d_r2_shells"] = d_r2_sh
+            ric_info["e_r2_shells"] = e_r2_sh
+            ric_info["w2_shells"] = w2_sh
+
+    if not include_w2 and not use_shells:
         return d_sum, e_sum, M_DD, M_DE, M_EE
+    if not include_w2 and use_shells:
+        return d_sum, e_sum, M_DD, M_DE, M_EE, ric_info
     w2_info = {
         "d_r2": d_sum2,
         "e_r2": e_sum2,
@@ -195,19 +301,21 @@ def _accumulate_moments_core(points, weights, emb, kvec, kmag, rhat, a_over_r, d
         "M_EE2": M_EE2,
         "w2_sum": float(np.sum(w_all ** 2)),
     }
-    return d_sum, e_sum, M_DD, M_DE, M_EE, w2_info
+    if not use_shells:
+        return d_sum, e_sum, M_DD, M_DE, M_EE, w2_info
+    return d_sum, e_sum, M_DD, M_DE, M_EE, w2_info, ric_info
 
 
 def accumulate_random_moments(points, weights, emb, kvec, kmag, rhat, a_over_r, dtype=np.float32, chunk=4096,
-                              return_w2=False):
+                              return_w2=False, r=None, shell_edges=None):
     """Accumulates d_r = D_r^T w_r, e_r = E_r^T w_r, and float64 second-moment matrices
     M_DD = D_r^T diag(w_r) D_r, M_DE = D_r^T diag(w_r) E_r, M_EE = E_r^T diag(w_r) E_r
     in O(chunk * M + M^2) memory. When `return_w2=True`, also returns the w_r^2 shot-noise
-    moments in an extra dict as the 6th return value.
+    moments. When `shell_edges` (and `r`) are provided, appends `ric_info` as the last return.
     """
     return _accumulate_moments_core(
         points, weights, emb, kvec, kmag, rhat, a_over_r,
-        dtype=dtype, chunk=chunk, include_w2=return_w2,
+        dtype=dtype, chunk=chunk, include_w2=return_w2, r=r, shell_edges=shell_edges,
     )
 
 

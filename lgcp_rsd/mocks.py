@@ -214,3 +214,196 @@ def sample_cox_catalog(cand, delta, sig2, rng, n_target, link="exp", normalize_m
         return cand[rng.uniform(size=len(cand)) < p_acc]
     counts = rng.poisson(np.maximum(p_acc, 0.0))
     return np.repeat(cand, counts, axis=0)
+
+
+def make_shuffled_randoms(gal_pos, ran_pos_template, observer, rng, gal_w=None, ran_w_template=None):
+    """Creates shuffled-redshift randoms (de Mattia & Ruhlmann-Kleider 2019; DESI DR1):
+    keeps angular directions from `ran_pos_template` and assigns radial distances drawn
+    with replacement from `gal_pos` so the random n(r) matches the galaxy catalog.
+
+    When `gal_w` is provided, returns `(ran_shuf_pos, ran_shuf_w)` where weights are paired
+    with the drawn galaxies (modulated by any angular weight ratio from `ran_w_template` if given).
+    Otherwise returns `ran_shuf_pos`.
+    """
+    obs = np.asarray(observer, dtype=np.float64)
+    r_gal = np.linalg.norm(np.asarray(gal_pos, dtype=np.float64) - obs[None, :], axis=1)
+    d_ran = np.asarray(ran_pos_template, dtype=np.float64) - obs[None, :]
+    r_ran_t = np.linalg.norm(d_ran, axis=1)
+    rhat_ran = d_ran / np.maximum(r_ran_t[:, None], 1e-12)
+
+    n_ran = len(rhat_ran)
+    idx = rng.integers(0, len(r_gal), size=n_ran)
+    r_draw = r_gal[idx]
+    ran_shuf = obs[None, :] + r_draw[:, None] * rhat_ran
+    if gal_w is None:
+        return ran_shuf
+    gw = np.asarray(gal_w, dtype=np.float64)
+    rw_shuf = gw[idx].copy()
+    if ran_w_template is not None:
+        rw_t = np.asarray(ran_w_template, dtype=np.float64)
+        # Preserve relative angular weight variation around unity if present
+        rw_shuf = rw_shuf * (rw_t / max(float(np.mean(rw_t)), 1e-12))
+    return ran_shuf, rw_shuf
+
+
+def build_desi_footprint_model(ran_ra, ran_dec, ran_pos, ran_w, patch_spec, gal_r=None, gal_w=None, ddeg=0.25, n_rbins=25):
+    """Extracts a reusable angular occupancy mask, radial selection curve p_sel(r),
+    and radial-binned galaxy weight templates from a real DESI DR1 patch catalog.
+    """
+    ra_edges = np.arange(patch_spec["ra_min"], patch_spec["ra_max"] + 1e-6, ddeg)
+    sin_lo = np.sin(np.deg2rad(patch_spec["dec_min"]))
+    sin_hi = np.sin(np.deg2rad(patch_spec["dec_max"]))
+    n_dec = max(2, int(round((patch_spec["dec_max"] - patch_spec["dec_min"]) / ddeg)))
+    sin_edges = np.linspace(sin_lo, sin_hi, n_dec + 1)
+
+    h_ang, _, _ = np.histogram2d(ran_ra, np.sin(np.deg2rad(ran_dec)), bins=[ra_edges, sin_edges])
+    ang_mask = h_ang > 0
+
+    r_ran = np.linalg.norm(ran_pos, axis=1)
+    r_min, r_max = float(r_ran.min()), float(r_ran.max())
+    r_edges = np.linspace(r_min, r_max, n_rbins + 1)
+    r_cen = 0.5 * (r_edges[:-1] + r_edges[1:])
+    cnt_r, _ = np.histogram(r_ran, bins=r_edges)
+    # Volume element proportional to r^2 dr
+    nbar_r = cnt_r / np.maximum((r_cen ** 2) * (r_edges[1:] - r_edges[:-1]), 1e-12)
+    p_sel = nbar_r / max(float(np.max(nbar_r)), 1e-12)
+
+    c_patch = 0.5 * (ran_pos.min(axis=0) + ran_pos.max(axis=0))
+    ext = ran_pos.max(axis=0) - ran_pos.min(axis=0)
+
+    # Radial-binned empirical galaxy weight pool (falls back to random weights if gal_w absent)
+    w_ref_r = r_ran if gal_r is None else np.asarray(gal_r, dtype=np.float64)
+    w_ref_w = np.asarray(ran_w if gal_w is None else gal_w, dtype=np.float64)
+    w_edges = np.linspace(r_min, r_max, 9)
+    w_pools = []
+    for bi in range(len(w_edges) - 1):
+        mb = (w_ref_r >= w_edges[bi]) & (w_ref_r <= w_edges[bi + 1])
+        w_pools.append(w_ref_w[mb] if np.sum(mb) > 10 else w_ref_w)
+
+    return {
+        "patch_spec": dict(patch_spec),
+        "ra_edges": ra_edges,
+        "sin_edges": sin_edges,
+        "ang_mask": ang_mask,
+        "r_min": r_min,
+        "r_max": r_max,
+        "r_cen": r_cen,
+        "p_sel": p_sel,
+        "c_patch": c_patch,
+        "extent": ext,
+        "w_edges": w_edges,
+        "w_pools": w_pools,
+        "ran_pos": np.asarray(ran_pos, dtype=np.float64),
+        "ran_w": np.asarray(ran_w, dtype=np.float64),
+    }
+
+
+def make_desi_patch_mock(cfg, fp_model, rng, n_gal_target=None, shuffle_randoms=True):
+    """Generates one independent 2LPT+b2+BAO+FoG galaxy mock carved into a real DESI patch
+    footprint with matching angular mask, radial n(z), empirical WEIGHT*WEIGHT_FKP weights,
+    and optional shuffled-redshift randoms.
+    """
+    N = int(cfg["N"])
+    min_L = float(np.max(fp_model["extent"])) + 120.0
+    L = max(float(cfg["L"]), min_L)
+    om, s8, z = float(cfg["om"]), float(cfg["s8"]), float(cfg["z"])
+    use_wiggle = bool(cfg.get("use_wiggle", True))
+
+    dk = linear_field_k(N, L, om, s8, z, rng, use_wiggle=use_wiggle)
+    psi1, psi2 = lpt2_displacements(dk, N, L)
+
+    q = (np.stack(np.meshgrid(*(np.arange(N),) * 3, indexing="ij"), axis=-1).reshape(-1, 3)) * (L / N)
+    psi1 = psi1.reshape(-1, 3)
+    psi2 = psi2.reshape(-1, 3)
+    x = np.mod(q + psi1 + psi2, L).astype(np.float32)
+
+    f1 = float(cfg["f_override"]) if "f_override" in cfg else float(cosmo.growth_f(z, om))
+    f2 = float(cosmo.growth_f2(z, om))
+    vel = (f1 * psi1 + f2 * psi2).astype(np.float32)
+    del psi1, psi2, q
+
+    dm = gaussian_smooth(cic_density(x, N, L), L, cfg["R_bias"])
+    idx = np.ravel_multi_index(np.rint(x / (L / N)).astype(np.int64).T % N, (N, N, N))
+    dpart = dm.ravel()[idx]
+    w_bias = 1.0 + (cfg["b1"] - 1.0) * dpart + 0.5 * cfg["b2"] * (dpart ** 2 - np.mean(dm ** 2))
+    w_bias = np.clip(w_bias, 0.0, None)
+
+    nbar_use = float(cfg["nbar"])
+    p = nbar_use * (L ** 3 / N ** 3) * (w_bias / max(float(w_bias.mean()), 1e-12))
+    counts = rng.poisson(np.maximum(p, 0.0))
+    idx_rep = np.repeat(np.arange(len(p)), counts)
+    xg_box = x[idx_rep].astype(np.float64)
+    vg = vel[idx_rep].astype(np.float64)
+
+    multi = counts[idx_rep] > 1
+    if np.any(multi):
+        jitter = rng.uniform(-0.1, 0.1, size=(int(np.sum(multi)), 3)) * (L / N)
+        xg_box[multi] = np.mod(xg_box[multi] + jitter, L)
+
+    # Translate periodic box center to DESI patch centroid (observer stays at origin [0, 0, 0])
+    shift = fp_model["c_patch"] - 0.5 * L
+    xg = xg_box + shift[None, :]
+    rx = np.linalg.norm(xg, axis=1)
+    rhat = xg / np.maximum(rx[:, None], 1e-12)
+    vlos = np.sum(vg * rhat, axis=1) + float(cfg["sigma_fog"]) * rng.standard_normal(len(xg))
+    sg = xg + vlos[:, None] * rhat
+
+    # Redshift-space spherical coordinates and DESI patch angular + radial footprint cut
+    rs = np.linalg.norm(sg, axis=1)
+    rhat_s = sg / np.maximum(rs[:, None], 1e-12)
+    ra_s = np.mod(np.rad2deg(np.arctan2(rhat_s[:, 1], rhat_s[:, 0])), 360.0)
+    sin_dec_s = np.clip(rhat_s[:, 2], -1.0, 1.0)
+    dec_s = np.rad2deg(np.arcsin(sin_dec_s))
+
+    ps = fp_model["patch_spec"]
+    keep = (
+        (ra_s >= ps["ra_min"]) & (ra_s < ps["ra_max"])
+        & (dec_s >= ps["dec_min"]) & (dec_s < ps["dec_max"])
+        & (rs >= fp_model["r_min"]) & (rs <= fp_model["r_max"])
+    )
+    idx_keep = np.where(keep)[0]
+    if len(idx_keep) > 0:
+        ia = np.searchsorted(fp_model["ra_edges"], ra_s[idx_keep], side="right") - 1
+        ib = np.searchsorted(fp_model["sin_edges"], sin_dec_s[idx_keep], side="right") - 1
+        ia = np.clip(ia, 0, fp_model["ang_mask"].shape[0] - 1)
+        ib = np.clip(ib, 0, fp_model["ang_mask"].shape[1] - 1)
+        in_ang = fp_model["ang_mask"][ia, ib]
+        sel_p = np.interp(rx[idx_keep], fp_model["r_cen"], fp_model["p_sel"], left=0.0, right=0.0)
+        keep_sub = in_ang & (rng.uniform(size=len(idx_keep)) < sel_p)
+        idx_keep = idx_keep[keep_sub]
+
+    gal_pos = sg[idx_keep]
+    gal_r = rs[idx_keep]
+    if n_gal_target is not None and len(gal_pos) > int(1.05 * n_gal_target):
+        sub_sel = rng.choice(len(gal_pos), size=int(n_gal_target), replace=False)
+        gal_pos = gal_pos[sub_sel]
+        gal_r = gal_r[sub_sel]
+
+    # Sample empirical DESI weights matched by radial bin
+    gal_w = np.ones(len(gal_pos), dtype=np.float64)
+    w_bins = np.clip(np.searchsorted(fp_model["w_edges"], gal_r, side="right") - 1, 0, len(fp_model["w_pools"]) - 1)
+    for bi, pool in enumerate(fp_model["w_pools"]):
+        mb = w_bins == bi
+        if np.any(mb):
+            gal_w[mb] = pool[rng.integers(0, len(pool), size=int(np.sum(mb)))]
+
+    if shuffle_randoms:
+        ran_pos, ran_w = make_shuffled_randoms(
+            gal_pos, fp_model["ran_pos"], np.zeros(3), rng, gal_w=gal_w
+        )
+    else:
+        ran_pos = fp_model["ran_pos"].copy()
+        ran_w = fp_model["ran_w"].copy()
+
+    dz = float(cosmo.growth_D(z, om))
+    b_eff = effective_bias(xg_box, dk, N, L)
+    return {
+        "s": gal_pos,
+        "w": gal_w,
+        "ran_s": ran_pos,
+        "ran_w": ran_w,
+        "truth": {
+            "om": om, "s8": s8, "b1": cfg["b1"], "b2": cfg["b2"], "b_eff": b_eff,
+            "f": f1, "fs8": f1 * s8 * dz, "b1s8": cfg["b1"] * s8 * dz, "beffs8": b_eff * s8 * dz, "D": dz,
+        },
+    }

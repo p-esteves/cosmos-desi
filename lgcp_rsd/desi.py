@@ -99,9 +99,10 @@ def build_desi_patch_data(
     k_fit=None,
     pad=50.0,
     R_s=10.0,
+    n_ric_shells=1,
 ):
     """Extracts a preregistered DESI sub-volume and accumulates unbinned radial Kaiser moments
-    plus exact w^2 shot-noise moments.
+    plus exact w^2 shot-noise moments and optional rank-B Radial Integral Constraint (`n_ric_shells`).
     """
     def _cut(cat):
         m = (
@@ -116,7 +117,36 @@ def build_desi_patch_data(
 
     gal_pos, gal_w, gal_ra, gal_dec, gal_z = _cut(dat_cat)
     ran_pos, ran_w, ran_ra, ran_dec, ran_z = _cut(ran_cat)
+    return build_patch_data_from_arrays(
+        gal_pos=gal_pos, gal_w=gal_w, ran_pos=ran_pos, ran_w=ran_w,
+        ran_ra=ran_ra, ran_dec=ran_dec, gal_z=gal_z, patch_spec=patch_spec,
+        k_max=k_max, k_min_fit=k_min_fit, k_fit=k_fit, pad=pad, R_s=R_s,
+        n_ric_shells=n_ric_shells,
+    )
 
+
+def build_patch_data_from_arrays(
+    gal_pos,
+    gal_w,
+    ran_pos,
+    ran_w,
+    ran_ra,
+    ran_dec,
+    patch_spec,
+    gal_z=None,
+    z_eff_override=None,
+    k_max=0.070,
+    k_min_fit=0.016,
+    k_fit=0.055,
+    pad=50.0,
+    R_s=10.0,
+    n_ric_shells=1,
+):
+    """Accumulates unbinned radial Kaiser moments, w^2 shot-noise moments, and optional
+    Radial Integral Constraint shells from pre-cut (gal_pos, gal_w, ran_pos, ran_w) arrays.
+    """
+    gal_w = np.asarray(gal_w, dtype=np.float64)
+    ran_w = np.asarray(ran_w, dtype=np.float64)
     # Normalize weights to mean 1 on randoms so numerical conditioning matches unweighted catalogs
     w_norm = float(np.mean(ran_w))
     gal_w = gal_w / w_norm
@@ -129,23 +159,41 @@ def build_desi_patch_data(
     emb = basis.make_embedding(np.concatenate([gal_pos, ran_pos], axis=0), pad)
     kvec, kmag = basis.build_modes(emb, k_max)
     observer = np.zeros(3, dtype=np.float64)
+    shell_edges = basis.make_radial_shell_edges(r_ran, n_ric_shells, weights=ran_w)
 
     rhat_g, r_g = basis.los(gal_pos, "radial", observer=observer)
     ar_g = geometry.alpha_over_r(r_ran, r_g, weights=ran_w)
-    d_g, e_g = basis.accumulate_catalog_vectors(gal_pos, gal_w, emb, kvec, kmag, rhat_g, ar_g)
+    if shell_edges is not None:
+        d_g, e_g, gal_ric = basis.accumulate_catalog_vectors(
+            gal_pos, gal_w, emb, kvec, kmag, rhat_g, ar_g, r=r_g, shell_edges=shell_edges
+        )
+    else:
+        d_g, e_g = basis.accumulate_catalog_vectors(gal_pos, gal_w, emb, kvec, kmag, rhat_g, ar_g)
+        gal_ric = None
 
     rhat_r, r_r = basis.los(ran_pos, "radial", observer=observer)
     ar_r = geometry.alpha_over_r(r_ran, r_r, weights=ran_w)
-    d_r, e_r, M_DD, M_DE, M_EE, w2_info = basis.accumulate_random_moments(
-        ran_pos, ran_w, emb, kvec, kmag, rhat_r, ar_r, return_w2=True
-    )
+    if shell_edges is not None:
+        d_r, e_r, M_DD, M_DE, M_EE, w2_info, ric_info = basis.accumulate_random_moments(
+            ran_pos, ran_w, emb, kvec, kmag, rhat_r, ar_r, return_w2=True, r=r_r, shell_edges=shell_edges
+        )
+    else:
+        d_r, e_r, M_DD, M_DE, M_EE, w2_info = basis.accumulate_random_moments(
+            ran_pos, ran_w, emb, kvec, kmag, rhat_r, ar_r, return_w2=True
+        )
+        ric_info = None
 
     axis = np.mean(rhat_r, axis=0)
     axis /= np.linalg.norm(axis)
-    z_eff = float(np.sum((gal_w ** 2) * gal_z) / np.sum(gal_w ** 2))
+    if z_eff_override is not None:
+        z_eff = float(z_eff_override)
+    elif gal_z is not None:
+        z_eff = float(np.sum((gal_w ** 2) * gal_z) / np.sum(gal_w ** 2))
+    else:
+        z_eff = 0.5 * (patch_spec["z_min"] + patch_spec["z_max"])
     k_fit_val = float(0.75 * k_max) if k_fit is None else float(k_fit)
 
-    data = {
+    return {
         "d_g": d_g,
         "e_g": e_g,
         "d_r": d_r,
@@ -154,6 +202,9 @@ def build_desi_patch_data(
         "M_DE": M_DE,
         "M_EE": M_EE,
         "w2_info": w2_info,
+        "ric_info": ric_info,
+        "gal_ric": gal_ric,
+        "n_ric_shells": int(n_ric_shells),
         "sum_wg2": float(np.sum(gal_w ** 2)),
         "weight_mode": "per_object",
         "ng_w": float(np.sum(gal_w)),
@@ -174,11 +225,44 @@ def build_desi_patch_data(
         "volume": emb.volume,
         "R_s": float(R_s),
     }
-    return data
 
 
-def run_desi_patch(data, warmup=300, samples=400, num_chains=4, seed=0):
-    """Runs both free-f and GR-fixed 4-chain NUTS plus B1 multipoles on one DESI sub-volume."""
+def pack_posterior(s, keys, max_draws=400):
+    """Packs MCMC posterior samples into summary statistics, covariance, and thinned draws."""
+    out = {
+        "rhat": s.get("_rhat", {}),
+        "ess": s.get("_ess", {}),
+        "divergences": int(s.get("_diverging", -1)),
+        "sampler": s.get("_sampler", "nuts"),
+    }
+    arr = np.column_stack([s[k] for k in keys])
+    out["cov"] = np.cov(arr, rowvar=False).tolist()
+    idx_sub = np.linspace(0, len(arr) - 1, min(max_draws, len(arr)), dtype=int)
+    out["draws"] = {k: np.asarray(s[k], dtype=np.float64)[idx_sub].tolist() for k in keys}
+    for k in keys:
+        v = np.asarray(s[k], dtype=np.float64)
+        out[k] = {
+            "mean": float(np.mean(v)),
+            "std": float(np.std(v)),
+            "q16": float(np.quantile(v, 0.158655)),
+            "q50": float(np.median(v)),
+            "q84": float(np.quantile(v, 0.841345)),
+        }
+    return out
+
+
+def run_desi_patch(
+    data,
+    warmup=300,
+    samples=400,
+    num_chains=4,
+    seed=0,
+    b1_cov_override=None,
+    return_suff=False,
+):
+    """Runs both free-f and GR-fixed 4-chain NUTS plus B1 multipoles (Wick and optional Hartlap)
+    on one DESI sub-volume.
+    """
     suff = model.precompute_sufficient_operators(data)
     z_eff = float(data["z_eff"])
 
@@ -194,43 +278,91 @@ def run_desi_patch(data, warmup=300, samples=400, num_chains=4, seed=0):
         num_chains=num_chains, seed=seed + 100, gr_fixed=True, z_eff=z_eff, compute_mode=False,
     )
 
-    b1_free = model.run_b1_nuts(suff, warmup=warmup, samples=samples, num_chains=num_chains, seed=seed + 200)
+    b1_ops_wick = model.prepare_b1_operators(suff, n_bins=6)
+    b1_free = model.run_b1_nuts(suff, b1_ops=b1_ops_wick, warmup=warmup, samples=samples, num_chains=num_chains, seed=seed + 200)
     b1_gr = model.run_b1_nuts(
-        suff, warmup=warmup, samples=samples, num_chains=num_chains, seed=seed + 300, gr_fixed=True, z_eff=z_eff
+        suff, b1_ops=b1_ops_wick, warmup=warmup, samples=samples, num_chains=num_chains, seed=seed + 300, gr_fixed=True, z_eff=z_eff
     )
 
-    def _pack(s, keys):
-        out = {
-            "rhat": s.get("_rhat", {}),
-            "ess": s.get("_ess", {}),
-            "divergences": int(s.get("_diverging", -1)),
-        }
-        arr = np.column_stack([s[k] for k in keys])
-        out["cov"] = np.cov(arr, rowvar=False).tolist()
-        idx_sub = np.linspace(0, len(arr) - 1, min(400, len(arr)), dtype=int)
-        out["draws"] = {k: np.asarray(s[k], dtype=np.float64)[idx_sub].tolist() for k in keys}
-        for k in keys:
-            v = np.asarray(s[k], dtype=np.float64)
-            out[k] = {
-                "mean": float(np.mean(v)),
-                "std": float(np.std(v)),
-                "q16": float(np.quantile(v, 0.158655)),
-                "q50": float(np.median(v)),
-                "q84": float(np.quantile(v, 0.841345)),
-            }
-        return out
-
-    return {
+    res = {
         "n_gal": int(data["n_points_g"]),
         "n_ran": int(data["n_points_r"]),
+        "n_ric_shells": int(data.get("n_ric_shells", 1)),
         "z_eff": z_eff,
         "v_surv": float(data["v_surv"]),
         "f_occ": float(data["f_occ"]),
         "f_vol": float(data["f_vol"]),
         "K_slepian": int(suff["K_slepian"]),
         "cond_Q": float(suff["cond_Q"]),
-        "unbinned_free": _pack(nuts_free, ("om", "bs8", "fs8")),
-        "unbinned_gr": _pack(nuts_gr, ("om", "s8", "b", "bs8", "fs8")),
-        "b1_free": _pack(b1_free, ("om", "bs8", "fs8")),
-        "b1_gr": _pack(b1_gr, ("om", "s8", "b", "bs8", "fs8")),
+        "unbinned_free": pack_posterior(nuts_free, ("om", "bs8", "fs8")),
+        "unbinned_gr": pack_posterior(nuts_gr, ("om", "s8", "b", "bs8", "fs8")),
+        "b1_free": pack_posterior(b1_free, ("om", "bs8", "fs8")),
+        "b1_gr": pack_posterior(b1_gr, ("om", "s8", "b", "bs8", "fs8")),
     }
+    b1_ops_hartlap = None
+    if b1_cov_override is not None:
+        b1_ops_hartlap = model.prepare_b1_operators(suff, n_bins=6, cov_override=b1_cov_override)
+        b1h_free = model.run_b1_nuts(
+            suff, b1_ops=b1_ops_hartlap, warmup=warmup, samples=samples, num_chains=num_chains, seed=seed + 400
+        )
+        b1h_gr = model.run_b1_nuts(
+            suff, b1_ops=b1_ops_hartlap, warmup=warmup, samples=samples, num_chains=num_chains, seed=seed + 500,
+            gr_fixed=True, z_eff=z_eff,
+        )
+        res["b1_hartlap_free"] = pack_posterior(b1h_free, ("om", "bs8", "fs8"))
+        res["b1_hartlap_gr"] = pack_posterior(b1h_gr, ("om", "s8", "b", "bs8", "fs8"))
+
+    if return_suff:
+        return res, suff, b1_ops_wick, b1_ops_hartlap
+    return res
+
+
+def run_desi_joint(
+    suffs,
+    z_effs,
+    b1_ops_wick_list=None,
+    b1_ops_hartlap_list=None,
+    warmup=300,
+    samples=400,
+    num_chains=4,
+    seed=9500,
+):
+    """Runs joint multi-patch 4-chain NUTS (summing log-likelihoods under a single prior)
+    for both the Slepian point-process model and B1 multipoles (free-f and GR).
+    """
+    z_comb = float(np.mean(z_effs))
+    j_free = model.run_nuts_joint(
+        suffs, warmup=warmup, samples=samples, num_chains=num_chains, seed=seed, gr_fixed=False
+    )
+    j_gr = model.run_nuts_joint(
+        suffs, warmup=warmup, samples=samples, num_chains=num_chains, seed=seed + 100,
+        gr_fixed=True, z_effs=z_effs, z_eff_comb=z_comb,
+    )
+    out = {
+        "z_eff_comb": z_comb,
+        "unbinned_free": pack_posterior(j_free, ("om", "bs8", "fs8")),
+        "unbinned_gr": pack_posterior(j_gr, ("om", "s8", "b", "bs8", "fs8")),
+    }
+    if b1_ops_wick_list is not None:
+        jb1_free = model.run_b1_nuts_joint(
+            suffs, b1_ops_list=b1_ops_wick_list, warmup=warmup, samples=samples,
+            num_chains=num_chains, seed=seed + 200, gr_fixed=False,
+        )
+        jb1_gr = model.run_b1_nuts_joint(
+            suffs, b1_ops_list=b1_ops_wick_list, warmup=warmup, samples=samples,
+            num_chains=num_chains, seed=seed + 300, gr_fixed=True, z_effs=z_effs, z_eff_comb=z_comb,
+        )
+        out["b1_wick_free"] = pack_posterior(jb1_free, ("om", "bs8", "fs8"))
+        out["b1_wick_gr"] = pack_posterior(jb1_gr, ("om", "s8", "b", "bs8", "fs8"))
+    if b1_ops_hartlap_list is not None and all(x is not None for x in b1_ops_hartlap_list):
+        jb1h_free = model.run_b1_nuts_joint(
+            suffs, b1_ops_list=b1_ops_hartlap_list, warmup=warmup, samples=samples,
+            num_chains=num_chains, seed=seed + 400, gr_fixed=False,
+        )
+        jb1h_gr = model.run_b1_nuts_joint(
+            suffs, b1_ops_list=b1_ops_hartlap_list, warmup=warmup, samples=samples,
+            num_chains=num_chains, seed=seed + 500, gr_fixed=True, z_effs=z_effs, z_eff_comb=z_comb,
+        )
+        out["b1_hartlap_free"] = pack_posterior(jb1h_free, ("om", "bs8", "fs8"))
+        out["b1_hartlap_gr"] = pack_posterior(jb1h_gr, ("om", "s8", "b", "bs8", "fs8"))
+    return out
