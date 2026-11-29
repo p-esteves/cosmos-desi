@@ -501,3 +501,332 @@ def test_imh_matches_nuts():
         assert abs(np.mean(s_nuts[k]) - np.mean(s_imh[k])) < 0.25 * np.std(s_nuts[k])
         assert abs(np.std(s_nuts[k]) - np.std(s_imh[k])) < 0.25 * np.std(s_nuts[k])
 
+
+# ----------------------------------------------------------------------
+# 7. Protocol v2 upgrades (Phase 0 items 0.1 - 0.8)
+# ----------------------------------------------------------------------
+
+def test_per_mock_and_paired_holm():
+    rng = np.random.default_rng(101)
+    n = 40
+    truth = np.full(n, 0.48)
+    samps_a = truth[:, None] + rng.normal(0.0, 0.15, size=(n, 200))
+    samps_b = truth[:, None] + rng.normal(0.08, 0.22, size=(n, 200))
+    res_a = diagnostics.ensemble_metrics(
+        np.mean(samps_a, axis=1), np.std(samps_a, axis=1), truth, samples_list=samps_a, return_per_mock=True
+    )
+    res_b = diagnostics.ensemble_metrics(
+        np.mean(samps_b, axis=1), np.std(samps_b, axis=1), truth, samples_list=samps_b, return_per_mock=True
+    )
+    assert "per_mock" in res_a
+    for field in ("mean", "std", "truth", "crps", "log_score", "hit68", "hit95"):
+        assert len(res_a["per_mock"][field]) == n
+
+    cmp_ab = diagnostics.paired_method_comparison(res_a["per_mock"], res_b["per_mock"], n_boot=2000, seed=3)
+    assert cmp_ab["delta_crps"] < 0.0
+    assert cmp_ab["delta_crps_ci95"][1] < 0.0
+    assert cmp_ab["p_wilcoxon_crps"] < 0.01
+
+    adj = diagnostics.holm_bonferroni([0.04, 0.005, 0.20])
+    assert adj[1] == pytest.approx(0.015)
+    assert adj[0] == pytest.approx(0.08)
+    assert adj[2] == pytest.approx(0.20)
+    ci_w = diagnostics.wilson_ci(68, 100)
+    assert 0.55 < ci_w[0] < 0.68 < ci_w[1] < 0.78
+
+
+def test_psis_khat_diagnostic():
+    from scipy.stats import genpareto
+
+    rng = np.random.default_rng(102)
+    # 1) Well-matched proposal: q = N(0, 1.2^2), target p = N(0, 1) -> bounded weights, k-hat < 0.5
+    x_good = rng.normal(0.0, 1.2, size=2000)
+    lw_good = -0.5 * (x_good ** 2) - (-0.5 * (x_good / 1.2) ** 2)
+    ps_good = diagnostics.psis_khat(lw_good)
+    assert ps_good["khat"] < 0.5
+    assert ps_good["ess_psis"] > 500.0
+
+    # 2) Exact GPD tail recovery: light tail (k=0.2) vs heavy infinite-variance tail (k=0.95)
+    lw_light = np.log1p(genpareto.rvs(0.20, size=2000, random_state=42))
+    lw_heavy = np.log1p(genpareto.rvs(0.95, size=2000, random_state=43))
+    assert diagnostics.psis_khat(lw_light)["khat"] < 0.5
+    assert diagnostics.psis_khat(lw_heavy)["khat"] > 0.7
+
+    # 3) 3D under-dispersed Gaussian proposal (sd=0.40) for standard 3D Normal -> k-hat > 0.7
+    x_bad3 = rng.normal(0.0, 0.40, size=(2000, 3))
+    lw_bad3 = -0.5 * np.sum(x_bad3 ** 2, axis=1) - (-0.5 * np.sum((x_bad3 / 0.40) ** 2, axis=1))
+    assert diagnostics.psis_khat(lw_bad3)["khat"] > 0.7
+
+
+def test_run_posterior_auto_fallback_to_nuts():
+    rng = np.random.default_rng(103)
+    sv = geometry.Survey(
+        observer=np.array([250.0, 250.0, -400.0]),
+        axis=np.array([0.0, 0.0, 1.0]),
+        r_min=450.0, r_max=750.0, theta_max=np.deg2rad(25.0),
+        sel_center=600.0, sel_width=100.0,
+    )
+    ran = sv.make_randoms(3000, rng)
+    gal = sv.make_randoms(900, rng)
+    emb = basis.make_embedding(ran, pad=40.0)
+    kvec, kmag = basis.build_modes(emb, k_max=0.042)
+    rhat_r, r_r = basis.los(ran, "radial", observer=sv.observer)
+    ar_r = geometry.alpha_over_r(r_r, r_r)
+    rhat_g, r_g = basis.los(gal, "radial", observer=sv.observer)
+    ar_g = geometry.alpha_over_r(r_r, r_g)
+    d_r, e_r, M_DD, M_DE, M_EE = basis.accumulate_random_moments(ran, np.ones(len(ran)), emb, kvec, kmag, rhat_r, ar_r)
+    d_g, e_g = basis.accumulate_catalog_vectors(gal, np.ones(len(gal)), emb, kvec, kmag, rhat_g, ar_g)
+    geom = model.precompute_random_geometry(
+        d_r, e_r, M_DD, M_DE, M_EE, len(ran), kvec, kmag, sv.axis,
+        emb.volume, sv.volume() / emb.volume, k_max=0.042, k_min_fit=0.015, k_fit=0.040, R_s=10.0,
+    )
+    suff = model.project_galaxies_to_sufficient(d_g, e_g, len(gal), geom)
+    vi_bad = {
+        "om": {"mean": 0.55, "std": 1e-4},
+        "bs8": {"mean": 2.80, "std": 1e-4},
+        "fs8": {"mean": 1.30, "std": 1e-4},
+        "cov": (1e-8 * np.eye(3)).tolist(),
+        "_suff": suff,
+    }
+    post = model.run_posterior(
+        suff, vi_res=vi_bad, sampler="auto", khat_thresh=0.7, seed=4,
+        n_proposals=400, burn_in=50, nuts_warmup=60, nuts_samples=60, nuts_chains=2,
+    )
+    assert post["_sampler"] == "nuts_fallback"
+    assert post["_imh_khat"] is None or post["_imh_khat"] > 0.7 or post["_imh_is_ess"] < 50.0
+    assert len(post["fs8"]) == 120
+
+
+def test_radial_integral_constraint_exactness():
+    rng = np.random.default_rng(104)
+    sv = geometry.Survey(
+        observer=np.array([250.0, 250.0, -400.0]),
+        axis=np.array([0.0, 0.0, 1.0]),
+        r_min=450.0, r_max=750.0, theta_max=np.deg2rad(25.0),
+        sel_center=600.0, sel_width=100.0,
+    )
+    ran = sv.make_randoms(3500, rng)
+    gal = sv.make_randoms(1000, rng)
+    wr = rng.uniform(0.5, 1.5, size=len(ran))
+    wg = rng.uniform(0.5, 1.5, size=len(gal))
+    emb = basis.make_embedding(ran, pad=40.0)
+    kvec, kmag = basis.build_modes(emb, k_max=0.042)
+    rhat_r, r_r = basis.los(ran, "radial", observer=sv.observer)
+    ar_r = geometry.alpha_over_r(r_r, r_r, weights=wr)
+    rhat_g, r_g = basis.los(gal, "radial", observer=sv.observer)
+    ar_g = geometry.alpha_over_r(r_r, r_g, weights=wr)
+
+    # 1) B = 1 shell must reproduce standard rank-1 global IC to machine precision (< 1e-10)
+    d_r0, e_r0, MDD0, MDE0, MEE0, w2_0 = basis.accumulate_random_moments(
+        ran, wr, emb, kvec, kmag, rhat_r, ar_r, dtype=np.float64, return_w2=True
+    )
+    d_g0, e_g0 = basis.accumulate_catalog_vectors(gal, wg, emb, kvec, kmag, rhat_g, ar_g, dtype=np.float64)
+    geom0 = model.precompute_random_geometry(
+        d_r0, e_r0, MDD0, MDE0, MEE0, float(np.sum(wr)), kvec, kmag, sv.axis,
+        emb.volume, 0.3, k_max=0.042, k_min_fit=0.015, k_fit=0.040, w2_info=w2_0,
+    )
+    suff0 = model.project_galaxies_to_sufficient(
+        d_g0, e_g0, float(np.sum(wg)), geom0, weight_mode="per_object", sum_wg2=float(np.sum(wg ** 2))
+    )
+
+    edges1 = np.array([], dtype=np.float64)  # 0 interior edges => 1 shell
+    d_r1, e_r1, MDD1, MDE1, MEE1, w2_1, ric1 = basis.accumulate_random_moments(
+        ran, wr, emb, kvec, kmag, rhat_r, ar_r, dtype=np.float64, return_w2=True, r=r_r, shell_edges=edges1
+    )
+    d_g1, e_g1, gric1 = basis.accumulate_catalog_vectors(
+        gal, wg, emb, kvec, kmag, rhat_g, ar_g, dtype=np.float64, r=r_g, shell_edges=edges1
+    )
+    geom1 = model.precompute_random_geometry(
+        d_r1, e_r1, MDD1, MDE1, MEE1, float(np.sum(wr)), kvec, kmag, sv.axis,
+        emb.volume, 0.3, k_max=0.042, k_min_fit=0.015, k_fit=0.040, w2_info=w2_1, ric_info=ric1,
+    )
+    suff1 = model.project_galaxies_to_sufficient(
+        d_g1, e_g1, float(np.sum(wg)), geom1, weight_mode="per_object", sum_wg2=float(np.sum(wg ** 2)), gal_ric=gric1
+    )
+    assert np.max(np.abs(geom1["C_DD_unit"] - geom0["C_DD_unit"])) < 1e-10
+    assert np.max(np.abs(geom1["C_DE_unit"] - geom0["C_DE_unit"])) < 1e-10
+    assert np.max(np.abs(geom1["C_EE_unit"] - geom0["C_EE_unit"])) < 1e-10
+    assert np.max(np.abs(geom1["C2_unit"]["DD"] - geom0["C2_unit"]["DD"])) < 1e-10
+    assert np.max(np.abs(suff1["d_net"] - suff0["d_net"])) < 1e-10
+    assert np.max(np.abs(suff1["e_net"] - suff0["e_net"])) < 1e-10
+
+    # 2) B = 6 shells: pure radial per-shell density modulation on randoms cancels identically to zero
+    edges6 = basis.make_radial_shell_edges(r_r, 6, weights=wr)
+    assert len(edges6) == 5
+    d_r6, e_r6, MDD6, MDE6, MEE6, w2_6, ric6 = basis.accumulate_random_moments(
+        ran, wr, emb, kvec, kmag, rhat_r, ar_r, dtype=np.float64, return_w2=True, r=r_r, shell_edges=edges6
+    )
+    geom6 = model.precompute_random_geometry(
+        d_r6, e_r6, MDD6, MDE6, MEE6, float(np.sum(wr)), kvec, kmag, sv.axis,
+        emb.volume, 0.3, k_max=0.042, k_min_fit=0.015, k_fit=0.040, w2_info=w2_6, ric_info=ric6,
+    )
+    assert np.min(np.linalg.eigvalsh(geom6["C_DD_unit"])) >= -1e-12
+    # Modulate each shell b of randoms by an arbitrary radial factor c_b -> d_net must be identically 0!
+    sh_idx = np.searchsorted(edges6, r_r, side="right")
+    c_shells = np.array([0.7, 1.4, 0.85, 1.25, 0.9, 1.15])
+    wg_mod = wr * c_shells[sh_idx]
+    dg_m, eg_m, gric_m = basis.accumulate_catalog_vectors(
+        ran, wg_mod, emb, kvec, kmag, rhat_r, ar_r, dtype=np.float64, r=r_r, shell_edges=edges6
+    )
+    suff_m = model.project_galaxies_to_sufficient(dg_m, eg_m, float(np.sum(wg_mod)), geom6, gal_ric=gric_m)
+    assert np.max(np.abs(suff_m["d_net"])) < 1e-9
+    assert np.max(np.abs(suff_m["e_net"])) < 1e-9
+
+
+def test_shuffled_randoms_match_radial_distribution():
+    rng = np.random.default_rng(105)
+    sv = geometry.Survey(
+        observer=np.array([250.0, 250.0, -400.0]),
+        axis=np.array([0.0, 0.0, 1.0]),
+        r_min=450.0, r_max=750.0, theta_max=np.deg2rad(25.0),
+        sel_center=600.0, sel_width=80.0,
+    )
+    gal = sv.make_randoms(4000, rng)
+    # Give random template a deliberately skewed radial distribution
+    ran_tpl = sv.sample_uniform_cone(12000, rng)
+    ran_shuf = mocks.make_shuffled_randoms(gal, ran_tpl, sv.observer, rng)
+
+    r_gal = np.linalg.norm(gal - sv.observer[None, :], axis=1)
+    r_shuf = np.linalg.norm(ran_shuf - sv.observer[None, :], axis=1)
+    _, pval = ks_2samp(r_gal, r_shuf)
+    assert pval > 0.05
+    # Exact angular directions of ran_tpl must be preserved
+    rhat_tpl, _ = basis.los(ran_tpl, "radial", observer=sv.observer)
+    rhat_shuf, _ = basis.los(ran_shuf, "radial", observer=sv.observer)
+    assert np.allclose(rhat_tpl, rhat_shuf, atol=1e-12)
+
+
+def test_joint_multipatch_likelihood_equals_tripled_data():
+    import numpyro
+    from numpyro.infer.util import log_density
+
+    rng = np.random.default_rng(106)
+    sv = geometry.Survey(
+        observer=np.array([250.0, 250.0, -400.0]),
+        axis=np.array([0.0, 0.0, 1.0]),
+        r_min=450.0, r_max=750.0, theta_max=np.deg2rad(25.0),
+        sel_center=600.0, sel_width=100.0,
+    )
+    ran = sv.make_randoms(4000, rng)
+    emb = basis.make_embedding(ran, pad=40.0)
+    kvec, kmag = basis.build_modes(emb, k_max=0.048)
+    rhat_r, r_r = basis.los(ran, "radial", observer=sv.observer)
+    ar_r = geometry.alpha_over_r(r_r, r_r)
+    d_r, e_r, M_DD, M_DE, M_EE = basis.accumulate_random_moments(ran, np.ones(len(ran)), emb, kvec, kmag, rhat_r, ar_r)
+    geom = model.precompute_random_geometry(
+        d_r, e_r, M_DD, M_DE, M_EE, len(ran), kvec, kmag, sv.axis,
+        emb.volume, sv.volume() / emb.volume, k_max=0.048, k_min_fit=0.015, k_fit=0.045, R_s=10.0,
+    )
+    cand = sv.make_randoms(20000, rng)
+    rhat_c, r_c = basis.los(cand, "radial", observer=sv.observer)
+    ar_c = geometry.alpha_over_r(r_r, r_c)
+    a1 = np.asarray(model.unit_coeff_amplitude(jnp.asarray(kmag), 0.315, emb.volume, 0.0))
+    c1 = rng.standard_normal(2 * len(kmag)) * np.concatenate([a1, a1])
+    delta = basis.eval_kaiser_field(cand, emb, kvec, kmag, rhat_c, ar_c, c1, 1.35, 0.48)
+    gal = mocks.sample_cox_catalog(cand, delta, np.zeros(len(cand)), rng, n_target=6000, link="linear")
+    rhat_g, r_g = basis.los(gal, "radial", observer=sv.observer)
+    ar_g = geometry.alpha_over_r(r_r, r_g)
+    d_g, e_g = basis.accumulate_catalog_vectors(gal, np.ones(len(gal)), emb, kvec, kmag, rhat_g, ar_g)
+    suff = model.project_galaxies_to_sufficient(d_g, e_g, len(gal), geom)
+    js = suff["jax_suff"]
+
+    # 1) Exact log-density identity: joint([js, js, js]) == single_prior + 3 * single_loglik
+    log_prior_box = -sum(np.log(hi - lo) for lo, hi in model.BOUNDS.values())
+    for om_v, bs_v, fs_v in [(0.25, 1.1, 0.4), (0.315, 1.35, 0.48), (0.45, 1.8, 0.7)]:
+        params = {"om": jnp.float32(om_v), "bs8": jnp.float32(bs_v), "fs8": jnp.float32(fs_v)}
+        lp_joint, _ = log_density(model.marginal_numpyro_model_joint, ([js, js, js],), {}, params)
+        ll_one = float(model._marginal_loglik(om_v, bs_v, fs_v, js))
+        assert float(lp_joint) == pytest.approx(log_prior_box + 3.0 * ll_one, abs=1e-4)
+
+    # 2) Same exact log-density identity for GR joint model
+    log_prior_gr = -sum(np.log(hi - lo) for lo, hi in model.GR_BOUNDS.values())
+    params_gr = {"om": jnp.float32(0.315), "s8": jnp.float32(0.81), "b": jnp.float32(2.0)}
+    lp_jgr, _ = log_density(model.marginal_numpyro_model_joint_gr, ([js, js, js], [0.50, 0.50, 0.50]), {}, params_gr)
+    dz, fz = float(cosmo.growth_D(0.50, 0.315)), float(cosmo.growth_f(0.50, 0.315))
+    ll_one_gr = float(model._marginal_loglik(0.315, 2.0 * 0.81 * dz, fz * 0.81 * dz, js))
+    assert float(lp_jgr) == pytest.approx(log_prior_gr + 3.0 * ll_one_gr, abs=1e-4)
+
+    # 3) Joint NUTS and joint B1 NUTS execute cleanly and shrink uncertainty relative to single patch
+    s_one = model.run_nuts(suff, warmup=120, samples=150, num_chains=2, seed=1, compute_mode=False)
+    s_tri = model.run_nuts_joint([suff, suff, suff], warmup=120, samples=150, num_chains=2, seed=2)
+    assert np.std(s_tri["bs8"]) < np.std(s_one["bs8"])
+    assert np.std(s_tri["fs8"]) < np.std(s_one["fs8"])
+
+    b1_ops = model.prepare_b1_operators(suff, n_bins=4)
+    s_b1_tri = model.run_b1_nuts_joint(
+        [suff, suff, suff], b1_ops_list=[b1_ops, b1_ops, b1_ops], warmup=80, samples=100, num_chains=2, seed=3
+    )
+    assert len(s_b1_tri["fs8"]) == 200
+
+
+def test_desi_patch_mock_footprint_and_nz():
+    rng = np.random.default_rng(107)
+    spec = {"ra_min": 150.0, "ra_max": 170.0, "dec_min": 5.0, "dec_max": 20.0, "z_min": 0.40, "z_max": 0.55}
+    n_r = 25000
+    ra_r = rng.uniform(spec["ra_min"], spec["ra_max"], size=n_r)
+    sin_d = rng.uniform(np.sin(np.deg2rad(spec["dec_min"])), np.sin(np.deg2rad(spec["dec_max"])), size=n_r)
+    dec_r = np.rad2deg(np.arcsin(sin_d))
+    # Carve out a rectangular angular hole (RA in [158, 162], Dec in [10, 14])
+    in_hole = (ra_r >= 158.0) & (ra_r <= 162.0) & (dec_r >= 10.0) & (dec_r <= 14.0)
+    ra_r, dec_r = ra_r[~in_hole], dec_r[~in_hole]
+    z_r = np.clip(rng.normal(0.475, 0.04, size=len(ra_r)), spec["z_min"], spec["z_max"])
+    ran_pos = cosmo.radec_to_comoving(ra_r, dec_r, z_r, om=0.315)
+    ran_w = rng.uniform(0.7, 1.4, size=len(ra_r))
+
+    fp = mocks.build_desi_footprint_model(ra_r, dec_r, ran_pos, ran_w, spec)
+    cfg = dict(N=48, L=900.0, om=0.315, s8=0.811, z=0.475, b1=2.0, b2=0.5, nbar=8e-4, R_bias=6.0, sigma_fog=3.5)
+    mk = mocks.make_desi_patch_mock(cfg, fp, rng, shuffle_randoms=True)
+    assert len(mk["s"]) > 200
+    rs = np.linalg.norm(mk["s"], axis=1)
+    rhat = mk["s"] / rs[:, None]
+    ra_g = np.mod(np.rad2deg(np.arctan2(rhat[:, 1], rhat[:, 0])), 360.0)
+    dec_g = np.rad2deg(np.arcsin(np.clip(rhat[:, 2], -1.0, 1.0)))
+    assert np.all((ra_g >= spec["ra_min"]) & (ra_g < spec["ra_max"]))
+    assert np.all((dec_g >= spec["dec_min"]) & (dec_g < spec["dec_max"]))
+    # Verify interior of angular hole is empty
+    in_hole_inner = (ra_g > 158.5) & (ra_g < 161.5) & (dec_g > 10.5) & (dec_g < 13.5)
+    assert int(np.sum(in_hole_inner)) == 0
+    # Shuffled randoms match mock radial distribution
+    r_shuf = np.linalg.norm(mk["ran_s"], axis=1)
+    stat, _ = ks_2samp(rs, r_shuf)
+    assert stat < 0.06
+    assert np.all((mk["w"] >= 0.69) & (mk["w"] <= 1.41))
+
+
+def test_stein_attenuation_factor():
+    from scipy.stats import norm
+    kmag = jnp.linspace(0.02, 0.06, 20)
+    vol = 1e6
+    # Build dummy jax_suff with unit diagonal M_DD and zero M_DE, M_EE
+    js = {
+        "kmag": kmag,
+        "volume": vol,
+        "diag_m_dd": jnp.ones(40, dtype=jnp.float32),
+        "diag_m_de": jnp.zeros(40, dtype=jnp.float32),
+        "diag_m_ee": jnp.zeros(40, dtype=jnp.float32),
+    }
+    # Very small amplitude -> sigma << 1 -> c_Stein ~ 1.0
+    c_small = float(model.stein_attenuation_factor(0.315, 0.05, 0.0, js))
+    assert c_small == pytest.approx(1.0, abs=1e-5)
+    # Larger amplitude -> compare exact formula
+    bs8_big = 2.0
+    a1 = np.asarray(model.unit_coeff_amplitude(kmag, 0.315, vol, 0.0))
+    sig_exp = bs8_big * np.sqrt(2.0 * np.sum(a1 ** 2))
+    u = 1.0 / sig_exp
+    c_ref = norm.cdf(u) / (norm.cdf(u) + sig_exp * norm.pdf(u))
+    c_got = float(model.stein_attenuation_factor(0.315, bs8_big, 0.0, js))
+    assert c_got == pytest.approx(c_ref, rel=1e-4)
+
+
+def test_scaling_benchmark_fast(tmp_path):
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+    import benchmark_scaling
+    out = benchmark_scaling.run_scaling_benchmark(outdir=str(tmp_path), fast=True)
+    assert (tmp_path / "exp6_scaling.json").exists()
+    assert len(out["nr_sweep"]) == 3
+    assert len(out["kmax_sweep"]) == 3
+    assert out["extrapolation_kmax_020"]["M_est"] > out["kmax_sweep"][-1]["M"]
+
+

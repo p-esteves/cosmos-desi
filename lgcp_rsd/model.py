@@ -26,7 +26,7 @@ import numpyro.distributions as dist
 from numpyro.diagnostics import effective_sample_size, gelman_rubin
 from numpyro.infer import MCMC, NUTS, init_to_value
 
-from . import basis, cosmo
+from . import basis, cosmo, diagnostics
 
 BOUNDS = {"om": (0.10, 0.60), "bs8": (0.30, 3.00), "fs8": (0.05, 1.40)}
 GR_BOUNDS = {"om": (0.10, 0.60), "s8": (0.40, 1.25), "b": (0.50, 4.00)}
@@ -122,9 +122,14 @@ def precompute_random_geometry(
     eig_thresh=None,
     precompute_cheb=True,
     w2_info=None,
+    ric_info=None,
 ):
     """Precomputes unit-normalized survey window matrices, mu^2-stratified Slepian basis W_S,
     Cholesky whitening factor L_Q_unit, and Chebyshev-16 Gram blocks ONCE per survey/randoms.
+
+    When `ric_info` (from `basis.accumulate_random_moments(..., shell_edges=...)`) is provided,
+    applies the exact rank-B Radial Integral Constraint (RIC) across B radial shells;
+    B = 1 reduces identically to the standard rank-1 global monopole integral constraint.
     """
     kmag64 = np.asarray(kmag, dtype=np.float64)
     M = len(kmag64)
@@ -137,11 +142,27 @@ def precompute_random_geometry(
 
     d_bar = d_r / nr_w
     e_bar = e_r / nr_w
-    C_DD_unit = M_DD / nr_w - np.outer(d_bar, d_bar)
-    C_DE_unit = M_DE / nr_w - np.outer(d_bar, e_bar)
-    C_EE_unit = M_EE / nr_w - np.outer(e_bar, e_bar)
+    if ric_info is not None:
+        nr_b = np.maximum(np.asarray(ric_info["nr_w_shells"], dtype=np.float64), 1e-12)
+        f_b = nr_b / nr_w
+        d_bar_b = np.asarray(ric_info["d_r_shells"], dtype=np.float64) / nr_b[:, None]
+        e_bar_b = np.asarray(ric_info["e_r_shells"], dtype=np.float64) / nr_b[:, None]
+        C_DD_unit = M_DD / nr_w - (d_bar_b.T * f_b[None, :]) @ d_bar_b
+        C_DE_unit = M_DE / nr_w - (d_bar_b.T * f_b[None, :]) @ e_bar_b
+        C_EE_unit = M_EE / nr_w - (e_bar_b.T * f_b[None, :]) @ e_bar_b
+        n_ric_shells = int(len(nr_b))
+    else:
+        C_DD_unit = M_DD / nr_w - np.outer(d_bar, d_bar)
+        C_DE_unit = M_DE / nr_w - np.outer(d_bar, e_bar)
+        C_EE_unit = M_EE / nr_w - np.outer(e_bar, e_bar)
+        n_ric_shells = 1
     C_ED_unit = C_DE_unit.T
     C_DE_sym_unit = C_DE_unit + C_ED_unit
+
+    # Per-mode diagonal average of M_XY / nr_w for fast Stein-lemma point variance sigma_delta(theta)
+    diag_m_dd = np.diag(M_DD) / nr_w
+    diag_m_de = np.diag(M_DE) / nr_w
+    diag_m_ee = np.diag(M_EE) / nr_w
 
     k_fit = float(0.75 * k_max) if k_fit is None else float(k_fit)
     f_vol = float(f_vol)
@@ -213,12 +234,20 @@ def precompute_random_geometry(
         d_r2 = np.asarray(w2_info["d_r2"], dtype=np.float64)
         e_r2 = np.asarray(w2_info["e_r2"], dtype=np.float64)
         w2_sum = float(w2_info["w2_sum"])
-        C2_DD = (np.asarray(w2_info["M_DD2"], dtype=np.float64)
-                 - np.outer(d_r2, d_bar) - np.outer(d_bar, d_r2) + w2_sum * np.outer(d_bar, d_bar)) / nr_w
-        C2_DE = (np.asarray(w2_info["M_DE2"], dtype=np.float64)
-                 - np.outer(d_r2, e_bar) - np.outer(d_bar, e_r2) + w2_sum * np.outer(d_bar, e_bar)) / nr_w
-        C2_EE = (np.asarray(w2_info["M_EE2"], dtype=np.float64)
-                 - np.outer(e_r2, e_bar) - np.outer(e_bar, e_r2) + w2_sum * np.outer(e_bar, e_bar)) / nr_w
+        M_DD2 = np.asarray(w2_info["M_DD2"], dtype=np.float64)
+        M_DE2 = np.asarray(w2_info["M_DE2"], dtype=np.float64)
+        M_EE2 = np.asarray(w2_info["M_EE2"], dtype=np.float64)
+        if ric_info is not None and "d_r2_shells" in ric_info:
+            d2_b = np.asarray(ric_info["d_r2_shells"], dtype=np.float64)
+            e2_b = np.asarray(ric_info["e_r2_shells"], dtype=np.float64)
+            w2_b = np.asarray(ric_info["w2_shells"], dtype=np.float64)
+            C2_DD = (M_DD2 - d2_b.T @ d_bar_b - d_bar_b.T @ d2_b + (d_bar_b.T * w2_b[None, :]) @ d_bar_b) / nr_w
+            C2_DE = (M_DE2 - d2_b.T @ e_bar_b - d_bar_b.T @ e2_b + (d_bar_b.T * w2_b[None, :]) @ e_bar_b) / nr_w
+            C2_EE = (M_EE2 - e2_b.T @ e_bar_b - e_bar_b.T @ e2_b + (e_bar_b.T * w2_b[None, :]) @ e_bar_b) / nr_w
+        else:
+            C2_DD = (M_DD2 - np.outer(d_r2, d_bar) - np.outer(d_bar, d_r2) + w2_sum * np.outer(d_bar, d_bar)) / nr_w
+            C2_DE = (M_DE2 - np.outer(d_r2, e_bar) - np.outer(d_bar, e_r2) + w2_sum * np.outer(d_bar, e_bar)) / nr_w
+            C2_EE = (M_EE2 - np.outer(e_r2, e_bar) - np.outer(e_bar, e_r2) + w2_sum * np.outer(e_bar, e_bar)) / nr_w
         C2_unit = {"DD": C2_DD, "DE": C2_DE, "EE": C2_EE, "w2_mean_ratio": w2_sum / nr_w}
 
     return {
@@ -241,6 +270,11 @@ def precompute_random_geometry(
         "cheb_unit": cheb_unit,
         "C2_unit": C2_unit,
         "w2_sum": w2_sum,
+        "ric_info": ric_info,
+        "n_ric_shells": n_ric_shells,
+        "diag_m_dd": diag_m_dd,
+        "diag_m_de": diag_m_de,
+        "diag_m_ee": diag_m_ee,
         "slepian_evals": slepian_evals,
         "cond_Q": cond_Q,
         "beta_fid": bf,
@@ -263,12 +297,15 @@ def project_galaxies_to_sufficient(
     geom,
     weight_mode="unit_or_counts",
     sum_wg2=None,
+    gal_ric=None,
 ):
     """Projects a galaxy catalog (d_g, e_g, ng_w) onto precomputed random geometry `geom`
     in O(K * 2M) time (< 1 ms for unit/count weights).
 
     For catalogs with per-object weights (e.g. DESI WEIGHT * WEIGHT_FKP), set
     `weight_mode='per_object'` with `geom` built with `w2_info` and pass `sum_wg2 = sum(w_g^2)`.
+    When both `gal_ric` and `geom['ric_info']` are present, subtracts per-shell random
+    means (Radial Integral Constraint).
     """
     ng_w = float(ng_w)
     nr_w = geom["nr_w"]
@@ -276,8 +313,15 @@ def project_galaxies_to_sufficient(
     tau_shot = 1.0 + alpha_ran
     bf = geom["beta_fid"]
 
-    d_net = np.asarray(d_g, dtype=np.float64) - alpha_ran * geom["d_r"]
-    e_net = np.asarray(e_g, dtype=np.float64) - alpha_ran * geom["e_r"]
+    if gal_ric is not None and geom.get("ric_info") is not None:
+        r_ric = geom["ric_info"]
+        nr_b = np.maximum(np.asarray(r_ric["nr_w_shells"], dtype=np.float64), 1e-12)
+        alpha_b = np.asarray(gal_ric["w_shells"], dtype=np.float64) / nr_b
+        d_net = np.sum(np.asarray(gal_ric["d_shells"], dtype=np.float64) - alpha_b[:, None] * np.asarray(r_ric["d_r_shells"], dtype=np.float64), axis=0)
+        e_net = np.sum(np.asarray(gal_ric["e_shells"], dtype=np.float64) - alpha_b[:, None] * np.asarray(r_ric["e_r_shells"], dtype=np.float64), axis=0)
+    else:
+        d_net = np.asarray(d_g, dtype=np.float64) - alpha_ran * geom["d_r"]
+        e_net = np.asarray(e_g, dtype=np.float64) - alpha_ran * geom["e_r"]
     q_S = geom["W_S"].T @ (d_net + bf * e_net)
 
     C_DD = ng_w * geom["C_DD_unit"]
@@ -322,6 +366,9 @@ def project_galaxies_to_sufficient(
         "kmag": jnp.asarray(geom["kmag"], dtype=jnp.float32),
         "volume": float(geom["volume"]),
         "s_sig": float(s_sig),
+        "diag_m_dd": jnp.asarray(geom["diag_m_dd"], dtype=jnp.float32),
+        "diag_m_de": jnp.asarray(geom["diag_m_de"], dtype=jnp.float32),
+        "diag_m_ee": jnp.asarray(geom["diag_m_ee"], dtype=jnp.float32),
     }
     if cheb is not None:
         jax_suff["C_DD_cheb"], jax_suff["C_DE_cheb"], jax_suff["C_EE_cheb"] = cheb
@@ -348,6 +395,7 @@ def project_galaxies_to_sufficient(
         "alpha_ran": alpha_ran,
         "tau_shot": tau_shot,
         "tau_shot_field": tau_shot_field,
+        "n_ric_shells": geom.get("n_ric_shells", 1),
         "kmag": geom["kmag"],
         "volume": geom["volume"],
         "R_s": geom["R_s"],
@@ -411,6 +459,7 @@ def precompute_sufficient_operators(data, beta_fid=0.35, precompute_cheb=True):
         k_min_rec=float(data.get("k_min_rec", 0.020)),
         precompute_cheb=precompute_cheb,
         w2_info=data.get("w2_info", None),
+        ric_info=data.get("ric_info", None),
     )
     weight_mode = data.get("weight_mode", "per_object" if data.get("w2_info") is not None else "unit_or_counts")
     return project_galaxies_to_sufficient(
@@ -420,11 +469,34 @@ def precompute_sufficient_operators(data, beta_fid=0.35, precompute_cheb=True):
         geom=geom,
         weight_mode=weight_mode,
         sum_wg2=data.get("sum_wg2", None),
+        gal_ric=data.get("gal_ric", None),
     )
 
 
-def _marginal_loglik_exact(om, bs8, fs8, jax_suff):
-    """Exact whitened Slepian marginal log-likelihood directly from (F_D, F_E)."""
+def stein_attenuation_factor(om, bs8, fs8, jax_suff):
+    """Exact Stein's lemma attenuation factor c_Stein = Phi(1/sig) / [Phi(1/sig) + sig * phi(1/sig)]
+    for linear Gaussian intensity truncated at zero, lambda ~ max(1 + delta, 0).
+    """
+    a1 = unit_coeff_amplitude(jax_suff["kmag"], om, jax_suff["volume"], 0.0)
+    a12 = jnp.concatenate([a1 ** 2, a1 ** 2])
+    var_d = (
+        (bs8 ** 2) * jnp.sum(a12 * jax_suff["diag_m_dd"])
+        + 2.0 * bs8 * fs8 * jnp.sum(a12 * jax_suff["diag_m_de"])
+        + (fs8 ** 2) * jnp.sum(a12 * jax_suff["diag_m_ee"])
+    )
+    sig = jnp.sqrt(jnp.maximum(var_d, 1e-8))
+    u = 1.0 / sig
+    Phi = jax.scipy.stats.norm.cdf(u)
+    phi = jax.scipy.stats.norm.pdf(u)
+    return Phi / jnp.maximum(Phi + sig * phi, 1e-8)
+
+
+def _marginal_loglik_exact(om, bs8, fs8, jax_suff, stein_correct=False):
+    """Whitened Slepian marginal log-likelihood directly from (F_D, F_E)."""
+    if stein_correct:
+        c_st = stein_attenuation_factor(om, bs8, fs8, jax_suff)
+        bs8 = bs8 * c_st
+        fs8 = fs8 * c_st
     a1 = unit_coeff_amplitude(jax_suff["kmag"], om, jax_suff["volume"], 0.0)
     a1_vec = jnp.concatenate([a1, a1])
     B = (bs8 * jax_suff["F_D"] + fs8 * jax_suff["F_E"]) * a1_vec[None, :]
@@ -435,10 +507,14 @@ def _marginal_loglik_exact(om, bs8, fs8, jax_suff):
     return -0.5 * jnp.sum(v_sol ** 2) - jnp.sum(jnp.log(jnp.diag(L_chol)))
 
 
-def _marginal_loglik(om, bs8, fs8, jax_suff):
+def _marginal_loglik(om, bs8, fs8, jax_suff, stein_correct=False):
     """Evaluates ln p(z | om, bs8, fs8) using Chebyshev Gram blocks when available."""
     if "C_DD_cheb" not in jax_suff:
-        return _marginal_loglik_exact(om, bs8, fs8, jax_suff)
+        return _marginal_loglik_exact(om, bs8, fs8, jax_suff, stein_correct=stein_correct)
+    if stein_correct:
+        c_st = stein_attenuation_factor(om, bs8, fs8, jax_suff)
+        bs8 = bs8 * c_st
+        fs8 = fs8 * c_st
     w = _cheb_weights(om)
     G_dd = jnp.tensordot(w, jax_suff["C_DD_cheb"], axes=1)
     G_de = jnp.tensordot(w, jax_suff["C_DE_cheb"], axes=1)
@@ -453,21 +529,21 @@ def _marginal_loglik(om, bs8, fs8, jax_suff):
     return -0.5 * jnp.sum(v_sol ** 2) - jnp.sum(jnp.log(jnp.diag(L_chol)))
 
 
-def _neg_logpost_free(th_vec, js):
-    return -_marginal_loglik(th_vec[0], th_vec[1], th_vec[2], js)
+def _neg_logpost_free(th_vec, js, stein_correct=False):
+    return -_marginal_loglik(th_vec[0], th_vec[1], th_vec[2], js, stein_correct=stein_correct)
 
 
-def _neg_logpost_gr(th_vec, js, z_eff):
+def _neg_logpost_gr(th_vec, js, z_eff, stein_correct=False):
     om, s8, b = th_vec[0], th_vec[1], th_vec[2]
     dz = cosmo.growth_D(z_eff, om)
     fz = cosmo.growth_f(z_eff, om)
-    return -_marginal_loglik(om, b * s8 * dz, fz * s8 * dz, js)
+    return -_marginal_loglik(om, b * s8 * dz, fz * s8 * dz, js, stein_correct=stein_correct)
 
 
-_FREE_VG = jax.jit(jax.value_and_grad(_neg_logpost_free))
-_FREE_HESS = jax.jit(jax.hessian(_neg_logpost_free))
-_GR_VG = jax.jit(jax.value_and_grad(_neg_logpost_gr), static_argnums=(2,))
-_GR_HESS = jax.jit(jax.hessian(_neg_logpost_gr), static_argnums=(2,))
+_FREE_VG = jax.jit(jax.value_and_grad(_neg_logpost_free), static_argnums=(2,))
+_FREE_HESS = jax.jit(jax.hessian(_neg_logpost_free), static_argnums=(2,))
+_GR_VG = jax.jit(jax.value_and_grad(_neg_logpost_gr), static_argnums=(2, 3))
+_GR_HESS = jax.jit(jax.hessian(_neg_logpost_gr), static_argnums=(2, 3))
 
 
 def posterior_field_mode(om, bs8, fs8, suff, return_chol=False):
@@ -568,8 +644,8 @@ def _resolve_bounds(gr_fixed=False, bounds=None):
     return keys, [base[k] for k in keys]
 
 
-def run_vi(data, init_theta=None, compute_mode=True, gr_fixed=False, z_eff=0.50, bounds=None):
-    """Maximizes the exact collapsed marginal log-posterior via L-BFGS-B and extracts
+def run_vi(data, init_theta=None, compute_mode=True, gr_fixed=False, z_eff=0.50, bounds=None, stein_correct=False):
+    """Maximizes the collapsed marginal log-posterior via L-BFGS-B and extracts
     the 3x3 Hessian covariance via module-level JAX autodiff (zero recompilation).
     """
     suff = data if "_is_suff" in data else precompute_sufficient_operators(data)
@@ -584,13 +660,13 @@ def run_vi(data, init_theta=None, compute_mode=True, gr_fixed=False, z_eff=0.50,
         )
 
         def fun(x):
-            v, g = _GR_VG(jnp.asarray(x, dtype=jnp.float32), js, float(z_eff))
+            v, g = _GR_VG(jnp.asarray(x, dtype=jnp.float32), js, float(z_eff), bool(stein_correct))
             return float(v), np.asarray(g, dtype=np.float64)
 
         res = minimize(fun, x0, method="L-BFGS-B", jac=True, bounds=b_list,
                        options={"maxiter": 100, "ftol": 1e-12, "gtol": 1e-7})
         th_hat = res.x
-        H = np.asarray(_GR_HESS(jnp.asarray(th_hat, dtype=jnp.float32), js, float(z_eff)), dtype=np.float64)
+        H = np.asarray(_GR_HESS(jnp.asarray(th_hat, dtype=jnp.float32), js, float(z_eff), bool(stein_correct)), dtype=np.float64)
         H = 0.5 * (H + H.T)
         ew, ev = np.linalg.eigh(H)
         cov_th = ev @ np.diag(1.0 / np.maximum(ew, 1.0)) @ ev.T
@@ -599,7 +675,7 @@ def run_vi(data, init_theta=None, compute_mode=True, gr_fixed=False, z_eff=0.50,
         fz = float(cosmo.growth_f(z_eff, th_hat[0]))
         bs8_hat = float(th_hat[2] * th_hat[1] * dz)
         fs8_hat = float(fz * th_hat[1] * dz)
-        ll_hat = float(_marginal_loglik(float(th_hat[0]), bs8_hat, fs8_hat, js))
+        ll_hat = float(_marginal_loglik(float(th_hat[0]), bs8_hat, fs8_hat, js, stein_correct=bool(stein_correct)))
         if compute_mode:
             mu_hat, c1_hat = posterior_field_mode(float(th_hat[0]), bs8_hat, fs8_hat, suff)
         else:
@@ -621,19 +697,19 @@ def run_vi(data, init_theta=None, compute_mode=True, gr_fixed=False, z_eff=0.50,
     x0 = np.array([0.30, 1.35, 0.45] if init_theta is None else init_theta, dtype=np.float64)
 
     def fun(x):
-        v, g = _FREE_VG(jnp.asarray(x, dtype=jnp.float32), js)
+        v, g = _FREE_VG(jnp.asarray(x, dtype=jnp.float32), js, bool(stein_correct))
         return float(v), np.asarray(g, dtype=np.float64)
 
     res = minimize(fun, x0, method="L-BFGS-B", jac=True, bounds=b_list,
                    options={"maxiter": 100, "ftol": 1e-12, "gtol": 1e-7})
     th_hat = res.x
-    H = np.asarray(_FREE_HESS(jnp.asarray(th_hat, dtype=jnp.float32), js), dtype=np.float64)
+    H = np.asarray(_FREE_HESS(jnp.asarray(th_hat, dtype=jnp.float32), js, bool(stein_correct)), dtype=np.float64)
     H = 0.5 * (H + H.T)
     ew, ev = np.linalg.eigh(H)
     cov_th = ev @ np.diag(1.0 / np.maximum(ew, 1.0)) @ ev.T
     std_th = np.sqrt(np.diag(cov_th))
 
-    ll_hat = float(_marginal_loglik(float(th_hat[0]), float(th_hat[1]), float(th_hat[2]), js))
+    ll_hat = float(_marginal_loglik(float(th_hat[0]), float(th_hat[1]), float(th_hat[2]), js, stein_correct=bool(stein_correct)))
     if compute_mode:
         mu_hat, c1_hat = posterior_field_mode(float(th_hat[0]), float(th_hat[1]), float(th_hat[2]), suff)
     else:
@@ -652,17 +728,17 @@ def run_vi(data, init_theta=None, compute_mode=True, gr_fixed=False, z_eff=0.50,
     }
 
 
-def marginal_numpyro_model(jax_suff, bounds=None):
-    """Rao-Blackwellized 3D NumPyro model for exact NUTS sampling of (om, bs8, fs8)."""
+def marginal_numpyro_model(jax_suff, bounds=None, stein_correct=False):
+    """Rao-Blackwellized 3D NumPyro model for NUTS sampling of (om, bs8, fs8)."""
     b = BOUNDS if bounds is None else bounds
     om = numpyro.sample("om", dist.Uniform(*b["om"]))
     bs8 = numpyro.sample("bs8", dist.Uniform(*b["bs8"]))
     fs8 = numpyro.sample("fs8", dist.Uniform(*b["fs8"]))
-    ll = _marginal_loglik(om, bs8, fs8, jax_suff)
+    ll = _marginal_loglik(om, bs8, fs8, jax_suff, stein_correct=stein_correct)
     numpyro.factor("marginal_point_process", ll)
 
 
-def marginal_numpyro_model_gr(jax_suff, z_eff=0.50, bounds=None):
+def marginal_numpyro_model_gr(jax_suff, z_eff=0.50, bounds=None, stein_correct=False):
     """Rao-Blackwellized 3D NumPyro model with GR growth f = Omega_m(z)^0.55."""
     gb = GR_BOUNDS if bounds is None else bounds
     om = numpyro.sample("om", dist.Uniform(*gb["om"]))
@@ -672,8 +748,39 @@ def marginal_numpyro_model_gr(jax_suff, z_eff=0.50, bounds=None):
     fz = cosmo.growth_f(z_eff, om)
     bs8 = numpyro.deterministic("bs8", b * s8 * dz)
     fs8 = numpyro.deterministic("fs8", fz * s8 * dz)
-    ll = _marginal_loglik(om, bs8, fs8, jax_suff)
+    ll = _marginal_loglik(om, bs8, fs8, jax_suff, stein_correct=stein_correct)
     numpyro.factor("marginal_point_process", ll)
+
+
+def marginal_numpyro_model_joint(jax_suffs, bounds=None):
+    """Joint multi-patch Rao-Blackwellized NumPyro model summing log-likelihoods under a single prior."""
+    b = BOUNDS if bounds is None else bounds
+    om = numpyro.sample("om", dist.Uniform(*b["om"]))
+    bs8 = numpyro.sample("bs8", dist.Uniform(*b["bs8"]))
+    fs8 = numpyro.sample("fs8", dist.Uniform(*b["fs8"]))
+    ll = jnp.asarray(0.0, dtype=jnp.float32)
+    for js in jax_suffs:
+        ll = ll + _marginal_loglik(om, bs8, fs8, js)
+    numpyro.factor("joint_marginal_point_process", ll)
+
+
+def marginal_numpyro_model_joint_gr(jax_suffs, z_effs, z_eff_comb=None, bounds=None):
+    """Joint multi-patch GR NumPyro model summing log-likelihoods under a single (om, s8, b) prior."""
+    gb = GR_BOUNDS if bounds is None else bounds
+    om = numpyro.sample("om", dist.Uniform(*gb["om"]))
+    s8 = numpyro.sample("s8", dist.Uniform(*gb["s8"]))
+    b = numpyro.sample("b", dist.Uniform(*gb["b"]))
+    z_c = float(np.mean(z_effs)) if z_eff_comb is None else float(z_eff_comb)
+    dz_c = cosmo.growth_D(z_c, om)
+    fz_c = cosmo.growth_f(z_c, om)
+    numpyro.deterministic("bs8", b * s8 * dz_c)
+    numpyro.deterministic("fs8", fz_c * s8 * dz_c)
+    ll = jnp.asarray(0.0, dtype=jnp.float32)
+    for js, ze in zip(jax_suffs, z_effs):
+        dz = cosmo.growth_D(float(ze), om)
+        fz = cosmo.growth_f(float(ze), om)
+        ll = ll + _marginal_loglik(om, b * s8 * dz, fz * s8 * dz, js)
+    numpyro.factor("joint_marginal_point_process", ll)
 
 
 def _mcmc_diagnostics(mcmc, keys):
@@ -700,8 +807,9 @@ def run_nuts(
     z_eff=0.50,
     bounds=None,
     compute_mode=True,
+    stein_correct=False,
 ):
-    """Runs exact NUTS on the collapsed marginal likelihood with multi-chain diagnostics."""
+    """Runs NUTS on the collapsed marginal likelihood with multi-chain diagnostics."""
     suff = vi_res["_suff"] if (vi_res is not None and "_suff" in vi_res) else (
         data if "_is_suff" in data else precompute_sufficient_operators(data)
     )
@@ -737,9 +845,9 @@ def run_nuts(
         progress_bar=False,
     )
     if gr_fixed:
-        mcmc.run(jax.random.PRNGKey(seed), js, z_eff=float(z_eff), bounds=b_dict)
+        mcmc.run(jax.random.PRNGKey(seed), js, z_eff=float(z_eff), bounds=b_dict, stein_correct=bool(stein_correct))
     else:
-        mcmc.run(jax.random.PRNGKey(seed), js, bounds=b_dict)
+        mcmc.run(jax.random.PRNGKey(seed), js, bounds=b_dict, stein_correct=bool(stein_correct))
 
     s = mcmc.get_samples()
     extra = mcmc.get_extra_fields()
@@ -749,6 +857,7 @@ def run_nuts(
     rhat, ess = _mcmc_diagnostics(mcmc, diag_keys)
     out["_rhat"] = rhat
     out["_ess"] = ess
+    out["_sampler"] = "nuts"
 
     om_mean = float(np.mean(out["om"]))
     bs8_mean = float(np.mean(out["bs8"]))
@@ -759,13 +868,67 @@ def run_nuts(
     return out
 
 
+def run_nuts_joint(
+    suffs,
+    warmup=300,
+    samples=400,
+    seed=0,
+    max_tree_depth=7,
+    num_chains=4,
+    gr_fixed=False,
+    z_effs=None,
+    z_eff_comb=None,
+    bounds=None,
+):
+    """Runs multi-chain NUTS on the joint summed log-likelihood across disjoint patches (single prior)."""
+    jax_suffs = [s["jax_suff"] if "_is_suff" in s else precompute_sufficient_operators(s)["jax_suff"] for s in suffs]
+    keys, b_list = _resolve_bounds(gr_fixed=gr_fixed, bounds=bounds)
+    b_dict = dict(zip(keys, b_list))
+    model_fn = marginal_numpyro_model_joint_gr if gr_fixed else marginal_numpyro_model_joint
+    kern = NUTS(
+        model_fn,
+        init_strategy=numpyro.infer.init_to_median,
+        max_tree_depth=max_tree_depth,
+        target_accept_prob=0.85,
+    )
+    mcmc = MCMC(
+        kern,
+        num_warmup=warmup,
+        num_samples=samples,
+        num_chains=num_chains,
+        chain_method="sequential" if num_chains > 1 else "parallel",
+        progress_bar=False,
+    )
+    if gr_fixed:
+        ze_list = [0.50] * len(jax_suffs) if z_effs is None else [float(z) for z in z_effs]
+        mcmc.run(jax.random.PRNGKey(seed), jax_suffs, ze_list, z_eff_comb=z_eff_comb, bounds=b_dict)
+    else:
+        mcmc.run(jax.random.PRNGKey(seed), jax_suffs, bounds=b_dict)
+
+    s = mcmc.get_samples()
+    extra = mcmc.get_extra_fields()
+    out = {k: np.asarray(v) for k, v in s.items()}
+    out["_diverging"] = int(np.sum(np.asarray(extra["diverging"]))) if "diverging" in extra else -1
+    diag_keys = ("om", "s8", "b", "bs8", "fs8") if gr_fixed else ("om", "bs8", "fs8")
+    rhat, ess = _mcmc_diagnostics(mcmc, diag_keys)
+    out["_rhat"] = rhat
+    out["_ess"] = ess
+    out["_sampler"] = "nuts_joint"
+    return out
+
+
 # ----------------------------------------------------------------------
 # Batched forward-only Independence Metropolis-Hastings (Student-t_4)
 # ----------------------------------------------------------------------
 
 @jax.jit
 def _batch_ll_free(th_batch, js):
-    return jax.vmap(lambda t: _marginal_loglik(t[0], t[1], t[2], js))(th_batch)
+    return jax.vmap(lambda t: _marginal_loglik(t[0], t[1], t[2], js, stein_correct=False))(th_batch)
+
+
+@jax.jit
+def _batch_ll_free_stein(th_batch, js):
+    return jax.vmap(lambda t: _marginal_loglik(t[0], t[1], t[2], js, stein_correct=True))(th_batch)
 
 
 @jax.jit
@@ -774,7 +937,17 @@ def _batch_ll_gr(th_batch, js, z_eff):
         om, s8, b = t[0], t[1], t[2]
         dz = cosmo.growth_D(z_eff, om)
         fz = cosmo.growth_f(z_eff, om)
-        return _marginal_loglik(om, b * s8 * dz, fz * s8 * dz, js)
+        return _marginal_loglik(om, b * s8 * dz, fz * s8 * dz, js, stein_correct=False)
+    return jax.vmap(_one)(th_batch)
+
+
+@jax.jit
+def _batch_ll_gr_stein(th_batch, js, z_eff):
+    def _one(t):
+        om, s8, b = t[0], t[1], t[2]
+        dz = cosmo.growth_D(z_eff, om)
+        fz = cosmo.growth_f(z_eff, om)
+        return _marginal_loglik(om, b * s8 * dz, fz * s8 * dz, js, stein_correct=True)
     return jax.vmap(_one)(th_batch)
 
 
@@ -789,15 +962,17 @@ def run_imh(
     z_eff=0.50,
     bounds=None,
     compute_mode=False,
+    stein_correct=False,
 ):
-    """Exact Laplace-preconditioned Student-t_4 Independence Metropolis-Hastings over
-    the 3D collapsed posterior. Evaluates batched forward Cholesky log-likelihoods
-    via `jax.vmap` without reverse-mode AD overhead (~3-4s/mock at K ~ 350).
+    """Laplace-preconditioned Student-t_4 Independence Metropolis-Hastings over
+    the 3D collapsed posterior, certified with PSIS-khat (Vehtari et al. 2024).
     """
     suff = vi_res["_suff"] if (vi_res is not None and "_suff" in vi_res) else (
         data if "_is_suff" in data else precompute_sufficient_operators(data)
     )
-    vi = vi_res if vi_res is not None else run_vi(suff, compute_mode=False, gr_fixed=gr_fixed, z_eff=z_eff, bounds=bounds)
+    vi = vi_res if vi_res is not None else run_vi(
+        suff, compute_mode=False, gr_fixed=gr_fixed, z_eff=z_eff, bounds=bounds, stein_correct=stein_correct
+    )
     js = suff["jax_suff"]
     keys, b_list = _resolve_bounds(gr_fixed=gr_fixed, bounds=bounds)
     lo = np.array([b[0] for b in b_list], dtype=np.float64)
@@ -857,13 +1032,16 @@ def run_imh(
         else:
             chunk_in = chunk.astype(np.float32)
         if gr_fixed:
-            ll_b = np.asarray(_batch_ll_gr(jnp.asarray(chunk_in), js, float(z_eff)), dtype=np.float64)
+            fn = _batch_ll_gr_stein if stein_correct else _batch_ll_gr
+            ll_b = np.asarray(fn(jnp.asarray(chunk_in), js, float(z_eff)), dtype=np.float64)
         else:
-            ll_b = np.asarray(_batch_ll_free(jnp.asarray(chunk_in), js), dtype=np.float64)
+            fn = _batch_ll_free_stein if stein_correct else _batch_ll_free
+            ll_b = np.asarray(fn(jnp.asarray(chunk_in), js), dtype=np.float64)
         lls[s:e] = ll_b[: e - s]
 
     log_w = lls - log_q
     log_w = np.where(np.isfinite(log_w), log_w, -1e30)
+    psis = diagnostics.psis_khat(log_w)
     w_norm = np.exp(log_w - np.max(log_w))
     p_is = w_norm / np.sum(w_norm)
     is_ess = float(1.0 / np.sum(p_is ** 2))
@@ -886,6 +1064,9 @@ def run_imh(
     out = {k: kept[:, idx] for idx, k in enumerate(keys)}
     out["_accept_rate"] = float(n_acc / n_proposals)
     out["_is_ess"] = is_ess
+    out["_psis_khat"] = psis["khat"]
+    out["_psis_ess"] = psis["ess_psis"]
+    out["_sampler"] = "imh"
 
     if gr_fixed:
         om_a, s8_a, b_a = out["om"], out["s8"], out["b"]
@@ -900,6 +1081,59 @@ def run_imh(
         )
         out["c1_mean"] = np.asarray(c1_mean, dtype=np.float32)
     return out
+
+
+def run_posterior(
+    data,
+    vi_res=None,
+    sampler="auto",
+    khat_thresh=0.7,
+    min_is_ess=50.0,
+    seed=0,
+    gr_fixed=False,
+    z_eff=0.50,
+    bounds=None,
+    stein_correct=False,
+    n_proposals=1400,
+    burn_in=200,
+    nuts_warmup=250,
+    nuts_samples=300,
+    nuts_chains=2,
+):
+    """Certified posterior sampler: runs IMH with PSIS-khat check and falls back automatically
+    to multi-chain NUTS whenever `sampler=='auto'` and k-hat > `khat_thresh` (or IS ESS < `min_is_ess`).
+    """
+    suff = vi_res["_suff"] if (vi_res is not None and "_suff" in vi_res) else (
+        data if "_is_suff" in data else precompute_sufficient_operators(data)
+    )
+    vi = vi_res if vi_res is not None else run_vi(
+        suff, compute_mode=False, gr_fixed=gr_fixed, z_eff=z_eff, bounds=bounds, stein_correct=stein_correct
+    )
+    if sampler == "nuts":
+        return run_nuts(
+            suff, vi_res=vi, warmup=nuts_warmup, samples=nuts_samples, num_chains=nuts_chains,
+            seed=seed, gr_fixed=gr_fixed, z_eff=z_eff, bounds=bounds, compute_mode=False,
+            stein_correct=stein_correct,
+        )
+    imh = run_imh(
+        suff, vi_res=vi, n_proposals=n_proposals, burn_in=burn_in, seed=seed,
+        gr_fixed=gr_fixed, z_eff=z_eff, bounds=bounds, compute_mode=False,
+        stein_correct=stein_correct,
+    )
+    if sampler == "imh":
+        return imh
+    khat = imh.get("_psis_khat", float("inf"))
+    if (not np.isfinite(khat)) or (khat > khat_thresh) or (imh.get("_is_ess", 0.0) < min_is_ess):
+        nuts = run_nuts(
+            suff, vi_res=vi, warmup=nuts_warmup, samples=nuts_samples, num_chains=nuts_chains,
+            seed=seed + 100000, gr_fixed=gr_fixed, z_eff=z_eff, bounds=bounds, compute_mode=False,
+            stein_correct=stein_correct,
+        )
+        nuts["_sampler"] = "nuts_fallback"
+        nuts["_imh_khat"] = float(khat) if np.isfinite(khat) else None
+        nuts["_imh_is_ess"] = float(imh.get("_is_ess", 0.0))
+        return nuts
+    return imh
 
 
 # ----------------------------------------------------------------------
@@ -1178,6 +1412,82 @@ def run_b1_nuts(
     rhat, ess = _mcmc_diagnostics(mcmc, keys)
     out["_rhat"] = rhat
     out["_ess"] = ess
+    return out
+
+
+def _b1_numpyro_model_joint(y_obs_list, b1_j_list):
+    om = numpyro.sample("om", dist.Uniform(*BOUNDS["om"]))
+    bs8 = numpyro.sample("bs8", dist.Uniform(*BOUNDS["bs8"]))
+    fs8 = numpyro.sample("fs8", dist.Uniform(*BOUNDS["fs8"]))
+    ll = jnp.asarray(0.0, dtype=jnp.float32)
+    for y_obs_j, b1_j in zip(y_obs_list, b1_j_list):
+        ll = ll + _b1_loglik_cheb(om, bs8, fs8, y_obs_j, b1_j)
+    numpyro.factor("joint_b1_gauss", ll)
+
+
+def _b1_numpyro_model_joint_gr(y_obs_list, b1_j_list, z_effs, z_eff_comb=None):
+    om = numpyro.sample("om", dist.Uniform(*GR_BOUNDS["om"]))
+    s8 = numpyro.sample("s8", dist.Uniform(*GR_BOUNDS["s8"]))
+    b = numpyro.sample("b", dist.Uniform(*GR_BOUNDS["b"]))
+    z_c = float(np.mean(z_effs)) if z_eff_comb is None else float(z_eff_comb)
+    dz_c = cosmo.growth_D(z_c, om)
+    fz_c = cosmo.growth_f(z_c, om)
+    numpyro.deterministic("bs8", b * s8 * dz_c)
+    numpyro.deterministic("fs8", fz_c * s8 * dz_c)
+    ll = jnp.asarray(0.0, dtype=jnp.float32)
+    for y_obs_j, b1_j, ze in zip(y_obs_list, b1_j_list, z_effs):
+        dz = cosmo.growth_D(float(ze), om)
+        fz = cosmo.growth_f(float(ze), om)
+        ll = ll + _b1_loglik_cheb(om, b * s8 * dz, fz * s8 * dz, y_obs_j, b1_j)
+    numpyro.factor("joint_b1_gauss", ll)
+
+
+def run_b1_nuts_joint(
+    suffs,
+    b1_ops_list=None,
+    n_bins=6,
+    warmup=300,
+    samples=400,
+    seed=0,
+    num_chains=4,
+    gr_fixed=False,
+    z_effs=None,
+    z_eff_comb=None,
+):
+    """Runs multi-chain NUTS on the joint summed B1 multipole log-likelihood across patches."""
+    s_list = [s if "_is_suff" in s else precompute_sufficient_operators(s) for s in suffs]
+    if b1_ops_list is None:
+        b1_ops_list = [prepare_b1_operators(s, n_bins=n_bins) for s in s_list]
+    y_obs_list = [jnp.asarray(extract_b1_data_vector(s, ops), dtype=jnp.float32) for s, ops in zip(s_list, b1_ops_list)]
+    b1_j_list = [
+        {"L_cov": ops["L_cov_j"], "c_bb": ops["c_bb"], "c_bf": ops["c_bf"], "c_ff": ops["c_ff"]}
+        for ops in b1_ops_list
+    ]
+    model_fn = _b1_numpyro_model_joint_gr if gr_fixed else _b1_numpyro_model_joint
+    kern = NUTS(model_fn, max_tree_depth=7, target_accept_prob=0.85)
+    mcmc = MCMC(
+        kern,
+        num_warmup=warmup,
+        num_samples=samples,
+        num_chains=num_chains,
+        chain_method="sequential" if num_chains > 1 else "parallel",
+        progress_bar=False,
+    )
+    if gr_fixed:
+        ze_list = [0.50] * len(s_list) if z_effs is None else [float(z) for z in z_effs]
+        mcmc.run(jax.random.PRNGKey(seed), y_obs_list, b1_j_list, ze_list, z_eff_comb=z_eff_comb)
+    else:
+        mcmc.run(jax.random.PRNGKey(seed), y_obs_list, b1_j_list)
+
+    s = mcmc.get_samples()
+    extra = mcmc.get_extra_fields()
+    out = {k: np.asarray(v) for k, v in s.items()}
+    out["_diverging"] = int(np.sum(np.asarray(extra["diverging"]))) if "diverging" in extra else -1
+    keys = ("om", "s8", "b", "bs8", "fs8") if gr_fixed else ("om", "bs8", "fs8")
+    rhat, ess = _mcmc_diagnostics(mcmc, keys)
+    out["_rhat"] = rhat
+    out["_ess"] = ess
+    out["_sampler"] = "b1_nuts_joint"
     return out
 
 
