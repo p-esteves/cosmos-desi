@@ -830,3 +830,48 @@ def test_scaling_benchmark_fast(tmp_path):
     assert out["extrapolation_kmax_020"]["M_est"] > out["kmax_sweep"][-1]["M"]
 
 
+def test_b1_posterior_imh_matches_nuts_and_ckpt(tmp_path):
+    import run_lgcp_experiments as rle
+
+    rng = np.random.default_rng(108)
+    sv = geometry.Survey(
+        observer=np.array([250.0, 250.0, -400.0]),
+        axis=np.array([0.0, 0.0, 1.0]),
+        r_min=450.0, r_max=750.0, theta_max=np.deg2rad(25.0),
+        sel_center=600.0, sel_width=100.0,
+    )
+    ran = sv.make_randoms(4000, rng)
+    emb = basis.make_embedding(ran, pad=40.0)
+    kvec, kmag = basis.build_modes(emb, k_max=0.048)
+    rhat_r, r_r = basis.los(ran, "radial", observer=sv.observer)
+    ar_r = geometry.alpha_over_r(r_r, r_r)
+    d_r, e_r, M_DD, M_DE, M_EE = basis.accumulate_random_moments(ran, np.ones(len(ran)), emb, kvec, kmag, rhat_r, ar_r)
+    geom = model.precompute_random_geometry(
+        d_r, e_r, M_DD, M_DE, M_EE, len(ran), kvec, kmag, sv.axis,
+        emb.volume, sv.volume() / emb.volume, k_max=0.048, k_min_fit=0.015, k_fit=0.045, R_s=10.0,
+    )
+    cand = sv.make_randoms(16000, rng)
+    rhat_c, r_c = basis.los(cand, "radial", observer=sv.observer)
+    ar_c = geometry.alpha_over_r(r_r, r_c)
+    a1 = np.asarray(model.unit_coeff_amplitude(jnp.asarray(kmag), 0.315, emb.volume, 0.0))
+    c1 = rng.standard_normal(2 * len(kmag)) * np.concatenate([a1, a1])
+    delta = basis.eval_kaiser_field(cand, emb, kvec, kmag, rhat_c, ar_c, c1, 1.35, 0.48)
+    gal = mocks.sample_cox_catalog(cand, delta, np.zeros(len(cand)), rng, n_target=2500, link="linear")
+    rhat_g, r_g = basis.los(gal, "radial", observer=sv.observer)
+    ar_g = geometry.alpha_over_r(r_r, r_g)
+    d_g, e_g = basis.accumulate_catalog_vectors(gal, np.ones(len(gal)), emb, kvec, kmag, rhat_g, ar_g)
+    suff = model.project_galaxies_to_sufficient(d_g, e_g, len(gal), geom)
+    b1_ops = model.prepare_b1_operators(suff, n_bins=4)
+
+    s_imh = model.run_b1_posterior(suff, b1_ops=b1_ops, sampler="auto", seed=1)
+    s_nuts = model.run_b1_posterior(suff, b1_ops=b1_ops, sampler="nuts", seed=2, nuts_warmup=150, nuts_samples=200)
+    assert s_imh["_sampler"] in ("imh", "nuts_fallback")
+    assert abs(np.mean(s_imh["fs8"]) - np.mean(s_nuts["fs8"])) < 0.25 * np.std(s_nuts["fs8"])
+
+    # Checkpoint save/load round-trip
+    rle._save_ckpt({"next_i": 10, "vals": np.array([1.0, 2.0])}, tmp_path, "test_tag")
+    loaded = rle._load_ckpt(tmp_path, "test_tag")
+    assert loaded["next_i"] == 10
+    assert np.allclose(loaded["vals"], [1.0, 2.0])
+
+
