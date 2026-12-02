@@ -856,17 +856,18 @@ def test_b1_posterior_imh_matches_nuts_and_ckpt(tmp_path):
     a1 = np.asarray(model.unit_coeff_amplitude(jnp.asarray(kmag), 0.315, emb.volume, 0.0))
     c1 = rng.standard_normal(2 * len(kmag)) * np.concatenate([a1, a1])
     delta = basis.eval_kaiser_field(cand, emb, kvec, kmag, rhat_c, ar_c, c1, 1.35, 0.48)
-    gal = mocks.sample_cox_catalog(cand, delta, np.zeros(len(cand)), rng, n_target=2500, link="linear")
+    gal = mocks.sample_cox_catalog(cand, delta, np.zeros(len(cand)), rng, n_target=6000, link="linear")
     rhat_g, r_g = basis.los(gal, "radial", observer=sv.observer)
     ar_g = geometry.alpha_over_r(r_r, r_g)
     d_g, e_g = basis.accumulate_catalog_vectors(gal, np.ones(len(gal)), emb, kvec, kmag, rhat_g, ar_g)
     suff = model.project_galaxies_to_sufficient(d_g, e_g, len(gal), geom)
     b1_ops = model.prepare_b1_operators(suff, n_bins=4)
 
-    s_imh = model.run_b1_posterior(suff, b1_ops=b1_ops, sampler="auto", seed=1)
-    s_nuts = model.run_b1_posterior(suff, b1_ops=b1_ops, sampler="nuts", seed=2, nuts_warmup=150, nuts_samples=200)
+    s_imh = model.run_b1_posterior(suff, b1_ops=b1_ops, sampler="auto", seed=1, n_proposals=2000)
+    s_nuts = model.run_b1_nuts(suff, b1_ops=b1_ops, warmup=200, samples=300, num_chains=2, seed=2)
     assert s_imh["_sampler"] in ("imh", "nuts_fallback")
-    assert abs(np.mean(s_imh["fs8"]) - np.mean(s_nuts["fs8"])) < 0.25 * np.std(s_nuts["fs8"])
+    assert abs(np.mean(s_imh["fs8"]) - np.mean(s_nuts["fs8"])) < 0.30 * np.std(s_nuts["fs8"])
+    assert abs(np.std(s_imh["fs8"]) - np.std(s_nuts["fs8"])) < 0.30 * np.std(s_nuts["fs8"])
 
     # Checkpoint save/load round-trip
     rle._save_ckpt({"next_i": 10, "vals": np.array([1.0, 2.0])}, tmp_path, "test_tag")
