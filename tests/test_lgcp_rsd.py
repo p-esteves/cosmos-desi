@@ -876,3 +876,29 @@ def test_b1_posterior_imh_matches_nuts_and_ckpt(tmp_path):
     assert np.allclose(loaded["vals"], [1.0, 2.0])
 
 
+def test_ragged_samples_ensemble_metrics_and_sbc():
+    """Mixed IMH (1200 draws) and NUTS-fallback (600 draws) must work in ensemble_metrics & sbc_ranks."""
+    rng = np.random.default_rng(109)
+    n_mocks = 20
+    truths = rng.normal(0.5, 0.1, size=n_mocks)
+    samples_list = []
+    means, stds = [], []
+    for i in range(n_mocks):
+        n_draws = 600 if i % 5 == 0 else 1200
+        draws = rng.normal(truths[i], 0.08, size=n_draws)
+        samples_list.append(draws)
+        means.append(float(np.mean(draws)))
+        stds.append(float(np.std(draws)))
+
+    res = diagnostics.ensemble_metrics(means, stds, truths, samples_list=samples_list, return_per_mock=True)
+    assert res["n"] == n_mocks
+    assert np.isfinite(res["crps"]) and res["crps"] > 0.0
+    assert len(res["per_mock"]["crps"]) == n_mocks
+
+    rk = diagnostics.sbc_ranks(samples_list, truths, seed=0)
+    assert rk["n_sims"] == n_mocks
+    assert rk["n_draws"] == 600
+    assert np.all((rk["ranks"] >= 0) & (rk["ranks"] <= 600))
+
+
+

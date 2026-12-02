@@ -14,9 +14,26 @@ from scipy.stats import binom, chi2, norm, ttest_rel, wilcoxon
 
 
 def sbc_ranks(posterior_samples, truth_values, seed=0):
-    """Computes discrete SBC rank statistics r_i in {0, ..., L} with random tie-breaking."""
-    samples = np.asarray(posterior_samples, dtype=np.float64)
+    """Computes discrete SBC rank statistics r_i in {0, ..., L} with random tie-breaking.
+
+    Supports both rectangular 2D arrays (n_sims, n_draws) and sequences of 1D arrays with
+    varying lengths (e.g. mixed IMH and NUTS-fallback ensembles), thinning each row evenly
+    to the minimum draw count L_min so all ranks share the same discrete uniform null.
+    """
     truth = np.asarray(truth_values, dtype=np.float64)
+    if isinstance(posterior_samples, np.ndarray) and posterior_samples.ndim == 2:
+        samples = np.asarray(posterior_samples, dtype=np.float64)
+    else:
+        rows = [np.asarray(x, dtype=np.float64).ravel() for x in posterior_samples]
+        if len(rows) == 0:
+            raise ValueError("Empty posterior_samples.")
+        l_min = min(len(r) for r in rows)
+        if l_min < 1:
+            raise ValueError("Each posterior draw array must be non-empty.")
+        samples = np.vstack([
+            r if len(r) == l_min else r[np.floor(np.arange(l_min) * len(r) / l_min).astype(int)]
+            for r in rows
+        ])
     if samples.ndim != 2 or len(truth) != samples.shape[0]:
         raise ValueError("Expected shapes (n_sims, n_draws) and (n_sims,).")
     n_sims, n_draws = samples.shape
@@ -343,12 +360,14 @@ def ensemble_metrics(means, stds, truths, samples_list=None, n_boot=1000, seed=0
     r_sigma = emp_std / max(mean_std, 1e-12)
 
     if samples_list is not None:
-        arr = np.asarray(samples_list, dtype=np.float64)
-        q16, q84 = np.quantile(arr, [0.158655, 0.841345], axis=1)
-        q025, q975 = np.quantile(arr, [0.02275, 0.97725], axis=1)
+        s_list = [np.asarray(x, dtype=np.float64).ravel() for x in samples_list]
+        q16 = np.array([np.quantile(x, 0.158655) for x in s_list], dtype=np.float64)
+        q84 = np.array([np.quantile(x, 0.841345) for x in s_list], dtype=np.float64)
+        q025 = np.array([np.quantile(x, 0.02275) for x in s_list], dtype=np.float64)
+        q975 = np.array([np.quantile(x, 0.97725) for x in s_list], dtype=np.float64)
         hit68 = ((t >= q16) & (t <= q84)).astype(np.float64)
         hit95 = ((t >= q025) & (t <= q975)).astype(np.float64)
-        crps_vals = np.array([empirical_crps(arr[i], t[i]) for i in range(n)], dtype=np.float64)
+        crps_vals = np.array([empirical_crps(s_list[i], t[i]) for i in range(n)], dtype=np.float64)
     else:
         hit68 = (np.abs(pull) <= 1.0).astype(np.float64)
         hit95 = (np.abs(pull) <= 2.0).astype(np.float64)
