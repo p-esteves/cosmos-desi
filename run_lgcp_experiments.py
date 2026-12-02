@@ -361,57 +361,8 @@ def run_exp2(outdir, fast=False, n_mock=None, sampler="auto", resume=True):
     N_MOCK = (10 if fast else 60) if n_mock is None else int(n_mock)
     N_RECON = min(N_MOCK, 4 if fast else 20)
     print(f"\n=== EXP 2: {N_MOCK} Independent 2LPT Mocks (2x2 + B1 + B3, sampler={sampler}) ===", flush=True)
-    rng = np.random.default_rng(202)
-    sv = _build_survey(rng)
-    ran = sv.make_randoms(184000, rng)
-
     variants = ("U-rad", "U-pp", "M-rad", "M-pp")
-    setups = {
-        v: _setup_shared_geometry(
-            sv, ran, SURVEY_CFG["k_max"], SURVEY_CFG["k_min_fit"], SURVEY_CFG["k_fit"],
-            SURVEY_CFG["pad"], SURVEY_CFG["cell"], variant=v,
-        )
-        for v in variants
-    }
-
-    # Auxiliary independent 2LPT mocks for Hartlap-corrected B1 covariance
     N_COV = 20 if fast else 40
-    b1_ops_wick = model.prepare_b1_operators(
-        model.project_galaxies_to_sufficient(setups["M-pp"]["geom"]["d_r"], setups["M-pp"]["geom"]["e_r"], 61000.0, setups["M-pp"]["geom"]),
-        n_bins=6,
-    )
-    Y_aux = np.empty((N_COV, len(b1_ops_wick["k_b"]) * 2), dtype=np.float64)
-    print(f"[exp2] Generating {N_COV} auxiliary 2LPT mocks for Hartlap B1 covariance...", flush=True)
-    for j in range(N_COV):
-        mk_aux = mocks.make_mock(SURVEY_CFG["mock"], sv, np.random.default_rng(9000 + j))
-        suff_aux = _project_catalog(mk_aux["s"], sv, setups["M-pp"])
-        Y_aux[j] = model.extract_b1_data_vector(suff_aux, b1_ops_wick)
-    p_dim = Y_aux.shape[1]
-    hartlap_infl = float((N_COV - 1.0) / max(N_COV - p_dim - 2.0, 1.0))
-    cov_b1_hartlap = hartlap_infl * np.cov(Y_aux, rowvar=False)
-    b1_ops_hartlap = model.prepare_b1_operators(
-        model.project_galaxies_to_sufficient(setups["M-pp"]["geom"]["d_r"], setups["M-pp"]["geom"]["e_r"], 61000.0, setups["M-pp"]["geom"]),
-        n_bins=6, cov_override=cov_b1_hartlap,
-    )
-    print(f"[exp2] Hartlap factor = {1.0 / hartlap_infl:.3f} (p={p_dim}, N_cov={N_COV})", flush=True)
-
-    # Evaluation points and regular grid for r(k)
-    ev = sv.sample_uniform_cone(8000, rng)
-    dist_ev, in_hole_ev = sv.boundary_distance(ev)
-    rhat_ev, _ = basis.los(ev, "radial", observer=sv.observer)
-
-    emb_u = setups["U-rad"]["emb"]
-    nx, ny, nz = 32, 32, 24
-    gx = np.linspace(emb_u.origin[0] + 5.0, emb_u.origin[0] + emb_u.lengths[0] - 5.0, nx)
-    gy = np.linspace(emb_u.origin[1] + 5.0, emb_u.origin[1] + emb_u.lengths[1] - 5.0, ny)
-    gz = np.linspace(emb_u.origin[2] + 5.0, emb_u.origin[2] + emb_u.lengths[2] - 5.0, nz)
-    X, Y, Z = np.meshgrid(gx, gy, gz, indexing="ij")
-    grid_pts = np.column_stack([X.ravel(), Y.ravel(), Z.ravel()])
-    grid_mask = sv.in_footprint(grid_pts, include_holes=False).reshape(nx, ny, nz)
-    rhat_grid, _ = basis.los(grid_pts, "radial", observer=sv.observer)
-    box_len = np.array([gx[-1] - gx[0], gy[-1] - gy[0], gz[-1] - gz[0]]) * (np.array([nx, ny, nz]) / np.array([nx - 1, ny - 1, nz - 1]))
-    k_edges_rk = np.array([0.016, 0.030, 0.045, 0.060, 0.075])
-
     ckpt_tag = f"exp2_n{N_MOCK}_{sampler}"
     ck = _load_ckpt(outdir, ckpt_tag) if resume else None
     if ck is not None:
@@ -422,6 +373,7 @@ def run_exp2(outdir, fast=False, n_mock=None, sampler="auto", resume=True):
         truth_rows = ck["truth_rows"]
         recon_accum = ck["recon_accum"]
         rk_accum = ck["rk_accum"]
+        hartlap_infl = float(ck.get("hartlap_infl", (N_COV - 1.0) / max(N_COV - 12 - 2.0, 1.0)))
         print(f"[exp2] Resuming from checkpoint at mock {start_i}/{N_MOCK}", flush=True)
     else:
         start_i = 0
@@ -430,6 +382,55 @@ def run_exp2(outdir, fast=False, n_mock=None, sampler="auto", resume=True):
         truth_rows = {"om": [], "b1s8": [], "beffs8": [], "fs8": []}
         recon_accum = {m: [] for m in ("U-rad", "U-pp", "M-pp", "B3-FFT")}
         rk_accum = {m: [] for m in ("U-rad", "U-pp", "M-pp", "B3-FFT")}
+
+    if start_i < N_MOCK:
+        rng = np.random.default_rng(202)
+        sv = _build_survey(rng)
+        ran = sv.make_randoms(184000, rng)
+        setups = {
+            v: _setup_shared_geometry(
+                sv, ran, SURVEY_CFG["k_max"], SURVEY_CFG["k_min_fit"], SURVEY_CFG["k_fit"],
+                SURVEY_CFG["pad"], SURVEY_CFG["cell"], variant=v,
+            )
+            for v in variants
+        }
+
+        # Auxiliary independent 2LPT mocks for Hartlap-corrected B1 covariance
+        b1_ops_wick = model.prepare_b1_operators(
+            model.project_galaxies_to_sufficient(setups["M-pp"]["geom"]["d_r"], setups["M-pp"]["geom"]["e_r"], 61000.0, setups["M-pp"]["geom"]),
+            n_bins=6,
+        )
+        Y_aux = np.empty((N_COV, len(b1_ops_wick["k_b"]) * 2), dtype=np.float64)
+        print(f"[exp2] Generating {N_COV} auxiliary 2LPT mocks for Hartlap B1 covariance...", flush=True)
+        for j in range(N_COV):
+            mk_aux = mocks.make_mock(SURVEY_CFG["mock"], sv, np.random.default_rng(9000 + j))
+            suff_aux = _project_catalog(mk_aux["s"], sv, setups["M-pp"])
+            Y_aux[j] = model.extract_b1_data_vector(suff_aux, b1_ops_wick)
+        p_dim = Y_aux.shape[1]
+        hartlap_infl = float((N_COV - 1.0) / max(N_COV - p_dim - 2.0, 1.0))
+        cov_b1_hartlap = hartlap_infl * np.cov(Y_aux, rowvar=False)
+        b1_ops_hartlap = model.prepare_b1_operators(
+            model.project_galaxies_to_sufficient(setups["M-pp"]["geom"]["d_r"], setups["M-pp"]["geom"]["e_r"], 61000.0, setups["M-pp"]["geom"]),
+            n_bins=6, cov_override=cov_b1_hartlap,
+        )
+        print(f"[exp2] Hartlap factor = {1.0 / hartlap_infl:.3f} (p={p_dim}, N_cov={N_COV})", flush=True)
+
+        # Evaluation points and regular grid for r(k)
+        ev = sv.sample_uniform_cone(8000, rng)
+        dist_ev, in_hole_ev = sv.boundary_distance(ev)
+        rhat_ev, _ = basis.los(ev, "radial", observer=sv.observer)
+
+        emb_u = setups["U-rad"]["emb"]
+        nx, ny, nz = 32, 32, 24
+        gx = np.linspace(emb_u.origin[0] + 5.0, emb_u.origin[0] + emb_u.lengths[0] - 5.0, nx)
+        gy = np.linspace(emb_u.origin[1] + 5.0, emb_u.origin[1] + emb_u.lengths[1] - 5.0, ny)
+        gz = np.linspace(emb_u.origin[2] + 5.0, emb_u.origin[2] + emb_u.lengths[2] - 5.0, nz)
+        X, Y, Z = np.meshgrid(gx, gy, gz, indexing="ij")
+        grid_pts = np.column_stack([X.ravel(), Y.ravel(), Z.ravel()])
+        grid_mask = sv.in_footprint(grid_pts, include_holes=False).reshape(nx, ny, nz)
+        rhat_grid, _ = basis.los(grid_pts, "radial", observer=sv.observer)
+        box_len = np.array([gx[-1] - gx[0], gy[-1] - gy[0], gz[-1] - gz[0]]) * (np.array([nx, ny, nz]) / np.array([nx - 1, ny - 1, nz - 1]))
+        k_edges_rk = np.array([0.016, 0.030, 0.045, 0.060, 0.075])
 
     for i in range(start_i, N_MOCK):
         mk = mocks.make_mock(SURVEY_CFG["mock"], sv, np.random.default_rng(2000 + i))
@@ -535,6 +536,7 @@ def run_exp2(outdir, fast=False, n_mock=None, sampler="auto", resume=True):
                     "truth_rows": truth_rows,
                     "recon_accum": recon_accum,
                     "rk_accum": rk_accum,
+                    "hartlap_infl": hartlap_infl,
                 }, outdir, ckpt_tag)
             print(f"[exp2] completed {i + 1}/{N_MOCK} mocks ({time.time() - t0:.1f}s)", flush=True)
 
@@ -668,10 +670,6 @@ def _run_sbc_suite(
     b1s = rng.uniform(*b_use["b"], size=n_sbc)
 
     emb, kvec, kmag, geom = setup["emb"], setup["kvec"], setup["kmag"], setup["geom"]
-    if mode == "linear_cox":
-        cand = sv.make_randoms(480000, rng)
-        rhat_c, r_c = basis.los(cand, "radial", observer=sv.observer)
-        ar_c = geometry.alpha_over_r(setup["r_ran_true"], r_c)
 
     audit_indices = set()
     if n_nuts_audit > 0:
@@ -701,6 +699,11 @@ def _run_sbc_suite(
         audit_truths = {k: [] for k in ("om", "s8", "b", "bs8", "fs8")}
         sigma_deltas = []
         clip_fracs = []
+
+    if mode == "linear_cox" and start_i < n_sbc:
+        cand = sv.make_randoms(480000, rng)
+        rhat_c, r_c = basis.los(cand, "radial", observer=sv.observer)
+        ar_c = geometry.alpha_over_r(setup["r_ran_true"], r_c)
 
     for i in range(start_i, n_sbc):
         om_i, s8_i, b1_i = float(oms[i]), float(s8s[i]), float(b1s[i])
