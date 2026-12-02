@@ -1415,6 +1415,146 @@ def run_b1_nuts(
     return out
 
 
+@jax.jit
+def _batch_b1_free(th_batch, y_obs_j, b1_j):
+    return jax.vmap(lambda t: _b1_loglik_cheb(t[0], t[1], t[2], y_obs_j, b1_j))(th_batch)
+
+
+def run_b1_imh(
+    data_or_suff,
+    n_bins=6,
+    b1_ops=None,
+    n_proposals=1400,
+    burn_in=200,
+    seed=0,
+    batch_size=128,
+):
+    """Laplace-preconditioned Student-t_4 IMH for B1 multipoles, certified with PSIS-khat."""
+    suff = data_or_suff if "_is_suff" in data_or_suff else precompute_sufficient_operators(data_or_suff)
+    if b1_ops is None:
+        b1_ops = prepare_b1_operators(suff, n_bins=n_bins)
+    y_obs = extract_b1_data_vector(suff, b1_ops)
+    y_obs_j = jnp.asarray(y_obs, dtype=jnp.float32)
+    b1_j = {"L_cov": b1_ops["L_cov_j"], "c_bb": b1_ops["c_bb"], "c_bf": b1_ops["c_bf"], "c_ff": b1_ops["c_ff"]}
+
+    def fun(x):
+        v, g = _B1_VG(jnp.asarray(x, dtype=jnp.float32), y_obs_j, b1_j)
+        return float(v), np.asarray(g, dtype=np.float64)
+
+    bounds_list = [BOUNDS["om"], BOUNDS["bs8"], BOUNDS["fs8"]]
+    res = minimize(fun, np.array([0.30, 1.35, 0.45], dtype=np.float64), method="L-BFGS-B", jac=True, bounds=bounds_list)
+    th_hat = res.x
+    H = np.asarray(_B1_HESS(jnp.asarray(th_hat, dtype=jnp.float32), y_obs_j, b1_j), dtype=np.float64)
+    H = 0.5 * (H + H.T)
+    ew, ev = np.linalg.eigh(H)
+    cov = ev @ np.diag(1.0 / np.maximum(ew, 1.0)) @ ev.T
+
+    lo = np.array([b[0] for b in bounds_list], dtype=np.float64)
+    hi = np.array([b[1] for b in bounds_list], dtype=np.float64)
+    log_vol_box = float(np.sum(np.log(hi - lo)))
+    loc = np.clip(th_hat, lo + 1e-4, hi - 1e-4)
+    S = (1.4 ** 2) * cov + 1e-5 * np.eye(3)
+    L_scale = np.linalg.cholesky(S)
+
+    rng = np.random.default_rng(seed)
+    df, d = 4.0, 3.0
+    c_mvt = float(
+        gammaln(0.5 * (df + d)) - gammaln(0.5 * df) - 0.5 * d * np.log(df * np.pi)
+        - np.sum(np.log(np.diag(L_scale)))
+    )
+
+    collected, n_have = [], 0
+    while n_have < n_proposals:
+        n_batch = max(256, int(1.5 * (n_proposals - n_have)))
+        is_unif = rng.uniform(size=n_batch) < 0.10
+        cand = np.empty((n_batch, 3), dtype=np.float64)
+        n_u = int(np.sum(is_unif))
+        if n_u > 0:
+            cand[is_unif] = rng.uniform(lo, hi, size=(n_u, 3))
+        n_t = n_batch - n_u
+        if n_t > 0:
+            u_chi = rng.chisquare(df, size=n_t) / df
+            cand[~is_unif] = loc[None, :] + (rng.standard_normal((n_t, 3)) @ L_scale.T) / np.sqrt(u_chi)[:, None]
+        inside = np.all((cand > lo[None, :]) & (cand < hi[None, :]), axis=1)
+        valid = cand[inside]
+        if len(valid) > 0:
+            collected.append(valid)
+            n_have += len(valid)
+    props = np.concatenate(collected, axis=0)[:n_proposals]
+
+    z_maha = solve_triangular(L_scale, (props - loc[None, :]).T, lower=True)
+    log_mvt = c_mvt - 0.5 * (df + d) * np.log1p(np.sum(z_maha ** 2, axis=0) / df)
+    log_q = np.logaddexp(np.log(0.90) + log_mvt, np.log(0.10) - log_vol_box)
+
+    lls = np.empty(n_proposals, dtype=np.float64)
+    for s in range(0, n_proposals, batch_size):
+        e = min(n_proposals, s + batch_size)
+        chunk = props[s:e]
+        pad_len = batch_size - len(chunk)
+        chunk_in = np.vstack([chunk, np.repeat(loc[None, :], pad_len, axis=0)]).astype(np.float32) if pad_len > 0 else chunk.astype(np.float32)
+        lls[s:e] = np.asarray(_batch_b1_free(jnp.asarray(chunk_in), y_obs_j, b1_j), dtype=np.float64)[: e - s]
+
+    log_w = np.where(np.isfinite(lls - log_q), lls - log_q, -1e30)
+    psis = diagnostics.psis_khat(log_w)
+    w_norm = np.exp(log_w - np.max(log_w))
+    p_is = w_norm / np.sum(w_norm)
+    is_ess = float(1.0 / np.sum(p_is ** 2))
+
+    cur_idx = int(rng.choice(n_proposals, p=p_is))
+    cur_theta, cur_lw = props[cur_idx].copy(), float(log_w[cur_idx])
+    chain = np.empty((n_proposals, 3), dtype=np.float64)
+    u_mh = np.log(rng.uniform(size=n_proposals))
+    n_acc = 0
+    for i in range(n_proposals):
+        if u_mh[i] < (log_w[i] - cur_lw):
+            cur_theta, cur_lw = props[i], float(log_w[i])
+            n_acc += 1
+        chain[i] = cur_theta
+
+    kept = chain[burn_in:]
+    return {
+        "om": kept[:, 0],
+        "bs8": kept[:, 1],
+        "fs8": kept[:, 2],
+        "_accept_rate": float(n_acc / n_proposals),
+        "_is_ess": is_ess,
+        "_psis_khat": psis["khat"],
+        "_psis_ess": psis["ess_psis"],
+        "_sampler": "imh",
+    }
+
+
+def run_b1_posterior(
+    data_or_suff,
+    n_bins=6,
+    b1_ops=None,
+    sampler="auto",
+    khat_thresh=0.7,
+    min_is_ess=50.0,
+    seed=0,
+    n_proposals=1400,
+    burn_in=200,
+    nuts_warmup=250,
+    nuts_samples=300,
+):
+    """Certified B1 posterior sampler: runs B1 IMH with PSIS-khat check and falls back to NUTS."""
+    if sampler == "nuts":
+        out = run_b1_nuts(data_or_suff, n_bins=n_bins, b1_ops=b1_ops, warmup=nuts_warmup, samples=nuts_samples, seed=seed)
+        out["_sampler"] = "nuts"
+        return out
+    imh = run_b1_imh(data_or_suff, n_bins=n_bins, b1_ops=b1_ops, n_proposals=n_proposals, burn_in=burn_in, seed=seed)
+    if sampler == "imh":
+        return imh
+    khat = imh.get("_psis_khat", float("inf"))
+    if (not np.isfinite(khat)) or (khat > khat_thresh) or (imh.get("_is_ess", 0.0) < min_is_ess):
+        nuts = run_b1_nuts(data_or_suff, n_bins=n_bins, b1_ops=b1_ops, warmup=nuts_warmup, samples=nuts_samples, seed=seed + 100000)
+        nuts["_sampler"] = "nuts_fallback"
+        nuts["_imh_khat"] = float(khat) if np.isfinite(khat) else None
+        nuts["_imh_is_ess"] = float(imh.get("_is_ess", 0.0))
+        return nuts
+    return imh
+
+
 def _b1_numpyro_model_joint(y_obs_list, b1_j_list):
     om = numpyro.sample("om", dist.Uniform(*BOUNDS["om"]))
     bs8 = numpyro.sample("bs8", dist.Uniform(*BOUNDS["bs8"]))

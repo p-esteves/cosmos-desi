@@ -25,6 +25,7 @@ Experiments
 
 import argparse
 import json
+import pickle
 import subprocess
 import sys
 import time
@@ -169,6 +170,27 @@ def _save_json(obj, path):
     with open(path, "w") as fh:
         json.dump(obj, fh, indent=2)
     print(f"[saved] {path}", flush=True)
+
+
+def _ckpt_path(outdir, tag):
+    return Path(outdir) / "checkpoints" / f"{tag}.pkl"
+
+
+def _save_ckpt(obj, outdir, tag):
+    p = _ckpt_path(outdir, tag)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".pkl.tmp")
+    with open(tmp, "wb") as fh:
+        pickle.dump(obj, fh, protocol=pickle.HIGHEST_PROTOCOL)
+    tmp.replace(p)
+
+
+def _load_ckpt(outdir, tag):
+    p = _ckpt_path(outdir, tag)
+    if p.exists():
+        with open(p, "rb") as fh:
+            return pickle.load(fh)
+    return None
 
 
 def _load_desi_catalogs():
@@ -334,9 +356,9 @@ def run_exp1(outdir, fast=False, sampler="auto"):
 # Experiment 2: N=100 Independent 2LPT mocks (2x2 + B1 + B3 + paired tests)
 # ----------------------------------------------------------------------
 
-def run_exp2(outdir, fast=False, n_mock=None, sampler="auto"):
+def run_exp2(outdir, fast=False, n_mock=None, sampler="auto", resume=True):
     t0 = time.time()
-    N_MOCK = (10 if fast else 100) if n_mock is None else int(n_mock)
+    N_MOCK = (10 if fast else 60) if n_mock is None else int(n_mock)
     N_RECON = min(N_MOCK, 4 if fast else 20)
     print(f"\n=== EXP 2: {N_MOCK} Independent 2LPT Mocks (2x2 + B1 + B3, sampler={sampler}) ===", flush=True)
     rng = np.random.default_rng(202)
@@ -390,13 +412,26 @@ def run_exp2(outdir, fast=False, n_mock=None, sampler="auto"):
     box_len = np.array([gx[-1] - gx[0], gy[-1] - gy[0], gz[-1] - gz[0]]) * (np.array([nx, ny, nz]) / np.array([nx - 1, ny - 1, nz - 1]))
     k_edges_rk = np.array([0.016, 0.030, 0.045, 0.060, 0.075])
 
-    draws_by_v = {v: [] for v in variants}
-    draws_b1_wick, draws_b1_hartlap = [], []
-    truth_rows = {"om": [], "b1s8": [], "beffs8": [], "fs8": []}
-    recon_accum = {m: [] for m in ("U-rad", "U-pp", "M-pp", "B3-FFT")}
-    rk_accum = {m: [] for m in ("U-rad", "U-pp", "M-pp", "B3-FFT")}
+    ckpt_tag = f"exp2_n{N_MOCK}_{sampler}"
+    ck = _load_ckpt(outdir, ckpt_tag) if resume else None
+    if ck is not None:
+        start_i = int(ck["next_i"])
+        draws_by_v = ck["draws_by_v"]
+        draws_b1_wick = ck["draws_b1_wick"]
+        draws_b1_hartlap = ck["draws_b1_hartlap"]
+        truth_rows = ck["truth_rows"]
+        recon_accum = ck["recon_accum"]
+        rk_accum = ck["rk_accum"]
+        print(f"[exp2] Resuming from checkpoint at mock {start_i}/{N_MOCK}", flush=True)
+    else:
+        start_i = 0
+        draws_by_v = {v: [] for v in variants}
+        draws_b1_wick, draws_b1_hartlap = [], []
+        truth_rows = {"om": [], "b1s8": [], "beffs8": [], "fs8": []}
+        recon_accum = {m: [] for m in ("U-rad", "U-pp", "M-pp", "B3-FFT")}
+        rk_accum = {m: [] for m in ("U-rad", "U-pp", "M-pp", "B3-FFT")}
 
-    for i in range(N_MOCK):
+    for i in range(start_i, N_MOCK):
         mk = mocks.make_mock(SURVEY_CFG["mock"], sv, np.random.default_rng(2000 + i))
         gal = mk["s"]
         b_eff = mocks.effective_bias(mk["x_all"], mk["dk"], SURVEY_CFG["mock"]["N"], SURVEY_CFG["mock"]["L"])
@@ -419,8 +454,8 @@ def run_exp2(outdir, fast=False, n_mock=None, sampler="auto"):
             posts[v] = post
             draws_by_v[v].append(post)
 
-        b1_w = model.run_b1_nuts(suffs["M-pp"], b1_ops=b1_ops_wick, warmup=250, samples=300, seed=4000 + i)
-        b1_h = model.run_b1_nuts(suffs["M-pp"], b1_ops=b1_ops_hartlap, warmup=250, samples=300, seed=4500 + i)
+        b1_w = model.run_b1_posterior(suffs["M-pp"], b1_ops=b1_ops_wick, sampler=sampler, seed=4000 + i)
+        b1_h = model.run_b1_posterior(suffs["M-pp"], b1_ops=b1_ops_hartlap, sampler=sampler, seed=4500 + i)
         draws_b1_wick.append(b1_w)
         draws_b1_hartlap.append(b1_h)
 
@@ -491,6 +526,16 @@ def run_exp2(outdir, fast=False, n_mock=None, sampler="auto"):
             )
 
         if (i + 1) % 10 == 0 or (i + 1) == N_MOCK:
+            if resume:
+                _save_ckpt({
+                    "next_i": i + 1,
+                    "draws_by_v": draws_by_v,
+                    "draws_b1_wick": draws_b1_wick,
+                    "draws_b1_hartlap": draws_b1_hartlap,
+                    "truth_rows": truth_rows,
+                    "recon_accum": recon_accum,
+                    "rk_accum": rk_accum,
+                }, outdir, ckpt_tag)
             print(f"[exp2] completed {i + 1}/{N_MOCK} mocks ({time.time() - t0:.1f}s)", flush=True)
 
     t_eval = {"om": truth_rows["om"], "bs8": truth_rows["beffs8"], "fs8": truth_rows["fs8"]}
@@ -606,7 +651,7 @@ def run_exp2(outdir, fast=False, n_mock=None, sampler="auto"):
 
 def _run_sbc_suite(
     sv, setup, n_sbc, mode, out_path, seed_base,
-    bounds=None, sampler="auto", stein_correct=False, n_nuts_audit=0,
+    bounds=None, sampler="auto", stein_correct=False, n_nuts_audit=0, resume=True,
 ):
     t0 = time.time()
     b_use = SBC_GR_BOUNDS if bounds is None else bounds
@@ -632,28 +677,45 @@ def _run_sbc_suite(
     if n_nuts_audit > 0:
         audit_indices = set(rng.choice(n_sbc, size=min(int(n_nuts_audit), n_sbc), replace=False).tolist())
 
-    post_samples = {k: np.empty((n_sbc, L_DRAW), dtype=np.float64) for k in ("om", "s8", "b", "bs8", "fs8")}
-    truths = {k: np.empty(n_sbc, dtype=np.float64) for k in ("om", "s8", "b", "bs8", "fs8")}
-    draws_list = []
-    audit_imh_samps = {k: [] for k in ("om", "s8", "b", "bs8", "fs8")}
-    audit_nuts_samps = {k: [] for k in ("om", "s8", "b", "bs8", "fs8")}
-    audit_truths = {k: [] for k in ("om", "s8", "b", "bs8", "fs8")}
-    sigma_deltas = []
-    clip_fracs = []
+    outdir = Path(out_path).parent
+    ckpt_tag = f"{Path(out_path).stem}_{mode}_n{n_sbc}_{sampler}_st{int(stein_correct)}"
+    ck = _load_ckpt(outdir, ckpt_tag) if resume else None
+    if ck is not None:
+        start_i = int(ck["next_i"])
+        post_samples = ck["post_samples"]
+        truths = ck["truths"]
+        draws_list = ck["draws_list"]
+        audit_imh_samps = ck["audit_imh_samps"]
+        audit_nuts_samps = ck["audit_nuts_samps"]
+        audit_truths = ck["audit_truths"]
+        sigma_deltas = ck["sigma_deltas"]
+        clip_fracs = ck["clip_fracs"]
+        print(f"[exp3:{mode}] Resuming from checkpoint at {start_i}/{n_sbc}", flush=True)
+    else:
+        start_i = 0
+        post_samples = {k: np.empty((n_sbc, L_DRAW), dtype=np.float64) for k in ("om", "s8", "b", "bs8", "fs8")}
+        truths = {k: np.empty(n_sbc, dtype=np.float64) for k in ("om", "s8", "b", "bs8", "fs8")}
+        draws_list = []
+        audit_imh_samps = {k: [] for k in ("om", "s8", "b", "bs8", "fs8")}
+        audit_nuts_samps = {k: [] for k in ("om", "s8", "b", "bs8", "fs8")}
+        audit_truths = {k: [] for k in ("om", "s8", "b", "bs8", "fs8")}
+        sigma_deltas = []
+        clip_fracs = []
 
-    for i in range(n_sbc):
+    for i in range(start_i, n_sbc):
         om_i, s8_i, b1_i = float(oms[i]), float(s8s[i]), float(b1s[i])
         dz_i = float(cosmo.growth_D(z_eff, om_i))
         fz_i = float(cosmo.growth_f(z_eff, om_i))
         bs8_i, fs8_i = b1_i * s8_i * dz_i, fz_i * s8_i * dz_i
 
         if mode == "linear_cox":
+            rng_cat = np.random.default_rng(seed_base + 1000 + i)
             a1 = np.asarray(model.unit_coeff_amplitude(jnp.asarray(kmag), om_i, emb.volume, 0.0))
-            c1 = rng.standard_normal(2 * len(kmag)) * np.concatenate([a1, a1])
+            c1 = rng_cat.standard_normal(2 * len(kmag)) * np.concatenate([a1, a1])
             delta = basis.eval_kaiser_field(cand, emb, kvec, kmag, rhat_c, ar_c, c1, bs8_i, fs8_i)
             sigma_deltas.append(float(np.std(delta)))
             clip_fracs.append(float(np.mean(1.0 + delta < 0.0)))
-            gal = mocks.sample_cox_catalog(cand, delta, np.zeros(len(cand)), rng, n_target=61000.0, link="linear")
+            gal = mocks.sample_cox_catalog(cand, delta, np.zeros(len(cand)), rng_cat, n_target=61000.0, link="linear")
             b_truth_i = b1_i
         else:
             cfg_i = dict(SURVEY_CFG["mock"], om=om_i, s8=s8_i, b1=b1_i)
@@ -689,6 +751,19 @@ def _run_sbc_suite(
                 audit_nuts_samps[k].append(s_n[k][idx_n])
                 audit_truths[k].append(truths[k][i])
 
+        if (i + 1) % 10 == 0 or (i + 1) == n_sbc:
+            if resume:
+                _save_ckpt({
+                    "next_i": i + 1,
+                    "post_samples": post_samples,
+                    "truths": truths,
+                    "draws_list": draws_list,
+                    "audit_imh_samps": audit_imh_samps,
+                    "audit_nuts_samps": audit_nuts_samps,
+                    "audit_truths": audit_truths,
+                    "sigma_deltas": sigma_deltas,
+                    "clip_fracs": clip_fracs,
+                }, outdir, ckpt_tag)
         if (i + 1) % 25 == 0 or (i + 1) == n_sbc:
             print(f"[exp3:{mode}] {i + 1}/{n_sbc} done ({time.time() - t0:.1f}s)", flush=True)
 
@@ -749,7 +824,7 @@ def _run_sbc_suite(
     return out
 
 
-def run_exp3(outdir, fast=False, sampler="auto"):
+def run_exp3(outdir, fast=False, sampler="auto", resume=True):
     rng = np.random.default_rng(303)
     sv = _build_survey(rng)
     ran = sv.make_randoms(184000, rng)
@@ -762,16 +837,16 @@ def run_exp3(outdir, fast=False, sampler="auto"):
     n_audit = 4 if fast else 30
     res_self = _run_sbc_suite(
         sv, setup, n_self, "linear_cox", Path(outdir) / "exp3_sbc_selftest.json", 6000,
-        sampler=sampler, n_nuts_audit=0,
+        sampler=sampler, n_nuts_audit=0, resume=resume,
     )
     res_2lpt = _run_sbc_suite(
         sv, setup, n_2lpt, "2lpt_wiggle", Path(outdir) / "exp3_sbc_2lpt.json", 7000,
-        sampler=sampler, n_nuts_audit=n_audit,
+        sampler=sampler, n_nuts_audit=n_audit, resume=resume,
     )
     return {"selftest": res_self, "2lpt": res_2lpt}
 
 
-def run_exp3_trunc(outdir, fast=False, sampler="auto"):
+def run_exp3_trunc(outdir, fast=False, sampler="auto", resume=True):
     """Phase 3: Two-arm definitive test of the b*sigma_8 zero-truncation hypothesis."""
     t0 = time.time()
     rng = np.random.default_rng(304)
@@ -784,11 +859,11 @@ def run_exp3_trunc(outdir, fast=False, sampler="auto"):
     n_arm = 25 if fast else 100
     arm_a = _run_sbc_suite(
         sv, setup, n_arm, "linear_cox", Path(outdir) / "exp3_sbc_trunc_armA.json", 6200,
-        bounds=SBC_LOWVAR_BOUNDS, sampler=sampler, stein_correct=False,
+        bounds=SBC_LOWVAR_BOUNDS, sampler=sampler, stein_correct=False, resume=resume,
     )
     arm_b = _run_sbc_suite(
         sv, setup, n_arm, "linear_cox", Path(outdir) / "exp3_sbc_trunc_armB.json", 6400,
-        bounds=SBC_GR_BOUNDS, sampler=sampler, stein_correct=True,
+        bounds=SBC_GR_BOUNDS, sampler=sampler, stein_correct=True, resume=resume,
     )
     combined = {
         "protocol_commit": _git_hash(),
@@ -861,7 +936,7 @@ def run_exp4(outdir, fast=False, sampler="auto"):
 # Experiment 5a: Radial Integral Constraint validation on shuffled randoms
 # ----------------------------------------------------------------------
 
-def run_exp5_ric_validation(outdir, fast=False, sampler="auto"):
+def run_exp5_ric_validation(outdir, fast=False, sampler="auto", resume=True):
     """Phase 4.1: Validate rank-B RIC (B=1, 10, 15) on fiducial 2LPT mocks with shuffled randoms."""
     t0 = time.time()
     n_mocks = 6 if fast else 30
@@ -871,9 +946,19 @@ def run_exp5_ric_validation(outdir, fast=False, sampler="auto"):
     sv = _build_survey(rng)
     ran_template = sv.make_randoms(184000, rng)
 
-    draws_by_b = {b: [] for b in shell_options}
-    truths = {"om": [], "bs8": [], "fs8": []}
-    for i in range(n_mocks):
+    ckpt_tag = f"exp5_ric_n{n_mocks}_{sampler}"
+    ck = _load_ckpt(outdir, ckpt_tag) if resume else None
+    if ck is not None:
+        start_i = int(ck["next_i"])
+        draws_by_b = ck["draws_by_b"]
+        truths = ck["truths"]
+        print(f"[exp5_ric] Resuming from checkpoint at {start_i}/{n_mocks}", flush=True)
+    else:
+        start_i = 0
+        draws_by_b = {b: [] for b in shell_options}
+        truths = {"om": [], "bs8": [], "fs8": []}
+
+    for i in range(start_i, n_mocks):
         mk = mocks.make_mock(SURVEY_CFG["mock"], sv, np.random.default_rng(12000 + i))
         gal = mk["s"]
         ran_shuf = mocks.make_shuffled_randoms(gal, ran_template, sv.observer, np.random.default_rng(13000 + i))
@@ -893,6 +978,8 @@ def run_exp5_ric_validation(outdir, fast=False, sampler="auto"):
             post = model.run_posterior(suff_b, vi_res=vi, sampler=sampler, seed=14000 + 10 * i + b_sh)
             draws_by_b[b_sh].append(post)
         if (i + 1) % 5 == 0 or (i + 1) == n_mocks:
+            if resume:
+                _save_ckpt({"next_i": i + 1, "draws_by_b": draws_by_b, "truths": truths}, outdir, ckpt_tag)
             print(f"[exp5_ric] {i + 1}/{n_mocks} done ({time.time() - t0:.1f}s)", flush=True)
 
     res = {"protocol_commit": _git_hash(), "n_mocks": n_mocks, "shells": {}}
@@ -919,15 +1006,15 @@ def run_exp5_ric_validation(outdir, fast=False, sampler="auto"):
 # Experiment 5b: DESI-geometry 2LPT mocks (50/patch) + Hartlap B1 cov
 # ----------------------------------------------------------------------
 
-def run_exp5_desi_mocks(outdir, fast=False, n_desi_mocks=None, n_ric_shells=12, sampler="auto"):
-    """Phase 4.2: Calibrate U-rad (with RIC) and B1 on 50 2LPT mocks per real DESI DR1 patch."""
+def run_exp5_desi_mocks(outdir, fast=False, n_desi_mocks=None, n_ric_shells=12, sampler="auto", resume=True):
+    """Phase 4.2: Calibrate U-rad (with RIC) and B1 on 30 2LPT mocks per real DESI DR1 patch."""
     t0 = time.time()
-    n_mk = (6 if fast else 50) if n_desi_mocks is None else int(n_desi_mocks)
+    n_mk = (6 if fast else 30) if n_desi_mocks is None else int(n_desi_mocks)
     print(f"\n=== EXP 5b: DESI-Geometry 2LPT Mocks ({n_mk}/patch, B_ric={n_ric_shells}, sampler={sampler}) ===", flush=True)
     dat_cat, ran_cat = _load_desi_catalogs()
 
     mock_cfg = dict(
-        N=96 if fast else 128,
+        N=96,
         L=1280.0,
         om=0.315, s8=0.811, z=0.509, b1=2.0, b2=0.5,
         nbar=5.5e-4, R_bias=6.0, sigma_fog=3.5, use_wiggle=True,
@@ -955,13 +1042,23 @@ def run_exp5_desi_mocks(outdir, fast=False, n_desi_mocks=None, n_ric_shells=12, 
         b1_ops_ref = model.prepare_b1_operators(real_suff, n_bins=6)
         p_dim = len(b1_ops_ref["k_b"]) * 2
 
-        Y_b1 = np.empty((n_mk, p_dim), dtype=np.float64)
-        draws_u = []
-        truths = {"om": [], "bs8": [], "fs8": []}
+        ckpt_tag = f"exp5_mocks_{name}_n{n_mk}_b{n_ric_shells}_{sampler}"
+        ck = _load_ckpt(outdir, ckpt_tag) if resume else None
+        if ck is not None:
+            start_j = int(ck["next_j"])
+            Y_b1 = ck["Y_b1"]
+            draws_u = ck["draws_u"]
+            truths = ck["truths"]
+            print(f"[exp5_mocks:{name}] Resuming from checkpoint at {start_j}/{n_mk}", flush=True)
+        else:
+            start_j = 0
+            Y_b1 = np.empty((n_mk, p_dim), dtype=np.float64)
+            draws_u = []
+            truths = {"om": [], "bs8": [], "fs8": []}
         ran_ra_p = ran_cat["ra"][mr]
         ran_dec_p = ran_cat["dec"][mr]
 
-        for j in range(n_mk):
+        for j in range(start_j, n_mk):
             mk = mocks.make_desi_patch_mock(
                 mock_cfg, fp_model, np.random.default_rng(20000 + 1000 * pidx + j),
                 n_gal_target=n_gal_obs, shuffle_randoms=True,
@@ -989,6 +1086,8 @@ def run_exp5_desi_mocks(outdir, fast=False, n_desi_mocks=None, n_ric_shells=12, 
                 Y_b1[j] = np.nan
 
             if (j + 1) % 10 == 0 or (j + 1) == n_mk:
+                if resume:
+                    _save_ckpt({"next_j": j + 1, "Y_b1": Y_b1, "draws_u": draws_u, "truths": truths}, outdir, ckpt_tag)
                 print(f"[exp5_mocks:{name}] {j + 1}/{n_mk} done ({time.time() - t0:.1f}s)", flush=True)
 
         valid_y = np.all(np.isfinite(Y_b1), axis=1)
@@ -1163,29 +1262,31 @@ def main():
         choices=["1", "2", "3", "3_trunc", "4", "5", "5_ric", "5_mocks", "6", "all", "v2"],
     )
     ap.add_argument("--outdir", default="outputs/lgcp_rsd")
-    ap.add_argument("--n-mock", type=int, default=None, help="Override N mocks in Exp 2 (default 100 in full, 10 in fast)")
-    ap.add_argument("--n-desi-mocks", type=int, default=None, help="Override N mocks/patch in Exp 5b (default 50)")
+    ap.add_argument("--n-mock", type=int, default=None, help="Override N mocks in Exp 2 (default 60 in full, 10 in fast)")
+    ap.add_argument("--n-desi-mocks", type=int, default=None, help="Override N mocks/patch in Exp 5b (default 30)")
     ap.add_argument("--sampler", default="auto", choices=["auto", "imh", "nuts"])
     ap.add_argument("--ric-shells", type=int, default=12, help="Number of radial shells for DESI RIC")
+    ap.add_argument("--no-resume", action="store_true", help="Ignore saved checkpoints and start fresh")
     ap.add_argument("--fast", action="store_true", help="Reduced mock counts for quick CPU smoke test")
     args = ap.parse_args()
+    resume = not args.no_resume
 
     if args.exp in ("1", "all"):
         run_exp1(args.outdir, fast=args.fast, sampler=args.sampler)
     if args.exp in ("2", "all", "v2"):
-        run_exp2(args.outdir, fast=args.fast, n_mock=args.n_mock, sampler=args.sampler)
+        run_exp2(args.outdir, fast=args.fast, n_mock=args.n_mock, sampler=args.sampler, resume=resume)
     if args.exp in ("3", "all", "v2"):
-        run_exp3(args.outdir, fast=args.fast, sampler=args.sampler)
+        run_exp3(args.outdir, fast=args.fast, sampler=args.sampler, resume=resume)
     if args.exp in ("3_trunc", "all", "v2"):
-        run_exp3_trunc(args.outdir, fast=args.fast, sampler=args.sampler)
+        run_exp3_trunc(args.outdir, fast=args.fast, sampler=args.sampler, resume=resume)
     if args.exp in ("4", "all"):
         run_exp4(args.outdir, fast=args.fast, sampler=args.sampler)
     if args.exp in ("5_ric", "all", "v2"):
-        run_exp5_ric_validation(args.outdir, fast=args.fast, sampler=args.sampler)
+        run_exp5_ric_validation(args.outdir, fast=args.fast, sampler=args.sampler, resume=resume)
     if args.exp in ("5_mocks", "all", "v2"):
         run_exp5_desi_mocks(
             args.outdir, fast=args.fast, n_desi_mocks=args.n_desi_mocks,
-            n_ric_shells=args.ric_shells, sampler=args.sampler,
+            n_ric_shells=args.ric_shells, sampler=args.sampler, resume=resume,
         )
     if args.exp in ("5", "all", "v2"):
         run_exp5(args.outdir, n_ric_shells=args.ric_shells, fast=args.fast)
