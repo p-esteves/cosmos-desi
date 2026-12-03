@@ -126,18 +126,23 @@ def make_fig_slepian_spectrum(exp1_path, out_path):
     print(f"[fig] {out_path}", flush=True)
 
 
-def make_fig_sbc_ecdf(sbc_self_path, sbc_2lpt_path, out_path):
+def make_fig_sbc_ecdf(sbc_self_path, sbc_2lpt_path, out_path, sbc_trunc_path=None):
     d_self = _load(sbc_self_path)
     d_2lpt = _load(sbc_2lpt_path)
+    d_trunc = _load(sbc_trunc_path) if (sbc_trunc_path is not None and Path(sbc_trunc_path).exists()) else None
 
-    params = ["om", "s8", "b", "fs8"]
-    titles = [r"$\Omega_m$", r"$\sigma_8$", r"$b_1$", r"$f\sigma_8$"]
-    fig, axes = plt.subplots(2, 4, figsize=(7.4, 4.2), dpi=300, sharex=True, sharey="row")
-
+    params = ["om", "s8", "b", "bs8", "fs8"]
+    titles = [r"$\Omega_m$", r"$\sigma_8$", r"$b_1$", r"$b\sigma_8$", r"$f\sigma_8$"]
     rows = [
-        (d_self, rf"Linear Cox ($N={d_self['n_sbc']}$)", PALETTE["blue"], (-0.18, 0.18)),
-        (d_2lpt, rf"2LPT+$b_2$+FoG ($N={d_2lpt['n_sbc']}$)", PALETTE["orange"], (-0.30, 0.26)),
+        (d_self, rf"Linear Cox ($N={d_self['n_sbc']}$)", PALETTE["blue"], (-0.26, 0.22)),
     ]
+    if d_trunc is not None and "arm_B_stein_corrected" in d_trunc:
+        d_armb = d_trunc["arm_B_stein_corrected"]
+        rows.append((d_armb, rf"Lin. Cox + Stein ($N={d_armb['n_sbc']}$)", PALETTE["green"], (-0.22, 0.22)))
+    rows.append((d_2lpt, rf"2LPT+$b_2$+FoG ($N={d_2lpt['n_sbc']}$)", PALETTE["orange"], (-0.32, 0.48)))
+
+    n_rows = len(rows)
+    fig, axes = plt.subplots(n_rows, len(params), figsize=(7.6, 1.85 * n_rows), dpi=300, sharex=True, sharey="row")
     for r_idx, (dat, row_lab, col, ylim) in enumerate(rows):
         for c_idx, (pk, pt) in enumerate(zip(params, titles)):
             ax = axes[r_idx, c_idx]
@@ -148,19 +153,19 @@ def make_fig_sbc_ecdf(sbc_self_path, sbc_2lpt_path, out_path):
             hi = np.asarray(ec["band_hi"])
             ax.fill_between(z, lo, hi, color=PALETTE["sky"], alpha=0.35, label="95% sim. band")
             ax.axhline(0.0, color=PALETTE["grey"], ls=":", lw=0.8)
-            ax.step(z, diff, where="post", color=col, lw=1.4)
+            ax.step(z, diff, where="post", color=col, lw=1.35)
             pv = float(ec["p_value"])
             ptxt = r"$p < 0.001$" if pv < 0.001 else rf"$p = {pv:.3f}$"
             ax.text(
-                0.04, 0.87, ptxt,
-                transform=ax.transAxes, fontsize=7.6,
-                bbox=dict(boxstyle="round,pad=0.18", fc="white", ec="none", alpha=0.85),
+                0.04, 0.85, ptxt,
+                transform=ax.transAxes, fontsize=7.1,
+                bbox=dict(boxstyle="round,pad=0.15", fc="white", ec="none", alpha=0.85),
             )
             if r_idx == 0:
                 ax.set_title(pt)
             if c_idx == 0:
-                ax.set_ylabel(f"{row_lab}\n" + r"$\hat F(u) - u$")
-            if r_idx == 1:
+                ax.set_ylabel(f"{row_lab}\n" + r"$\hat F(u) - u$", fontsize=8.0)
+            if r_idx == n_rows - 1:
                 ax.set_xlabel(r"Normalized rank $u$")
             ax.set_xlim(0.0, 1.0)
             ax.set_ylim(*ylim)
@@ -174,14 +179,15 @@ def make_fig_sbc_ecdf(sbc_self_path, sbc_2lpt_path, out_path):
 def make_fig_baselines_2x2(exp2_path, exp4_path, out_path):
     d2 = _load(exp2_path)
     d4 = _load(exp4_path)
+    n_mock = int(d2.get("n_mock", 30))
 
     methods = ["U-rad", "U-pp", "M-rad", "M-pp", "B1-Wick", "B1-Hartlap"]
     mlabs = ["U-rad\n(ours)", "U-pp", "M-rad", "M-pp\n(B2)", "B1\nWick", "B1\nHart."]
     cols = [PALETTE["blue"], PALETTE["sky"], PALETTE["green"], PALETTE["amber"], PALETTE["purple"], PALETTE["orange"]]
 
-    fig, axes = plt.subplots(1, 3, figsize=(7.6, 2.95), dpi=300)
+    fig, axes = plt.subplots(1, 3, figsize=(7.6, 3.05), dpi=300)
 
-    # Panel A: fs8 and bs8 bias/sigma vs posterior width
+    # Panel A: fs8 and bs8 posterior width
     ax = axes[0]
     x = np.arange(len(methods))
     sig_f = [d2["cosmo_vs_beff"][m]["fs8"]["mean_std"] for m in methods]
@@ -192,35 +198,44 @@ def make_fig_baselines_2x2(exp2_path, exp4_path, out_path):
     ax.set_xticklabels(mlabs, fontsize=6.6)
     ax.set_ylim(0.0, 0.30)
     ax.set_ylabel(r"Mean posterior width $\langle\sigma_\theta\rangle$")
-    ax.set_title(r"(a) Information content ($N=30$ 2LPT)")
+    ax.set_title(rf"(a) Posterior width ($N={n_mock}$ 2LPT)")
     ax.legend(frameon=False, loc="upper right", ncol=2, fontsize=6.8, columnspacing=0.8, handletextpad=0.4)
 
-    # Panel B: Bias in units of sigma and r_sigma for fs8
+    # Panel B: Bias in units of sigma and r_sigma (with 95% bootstrap CI) for fs8
     ax = axes[1]
     b_sig = [d2["cosmo_vs_beff"][m]["fs8"]["bias_over_sigma"] for m in methods]
     b_se = [d2["cosmo_vs_beff"][m]["fs8"]["bias_se"] / d2["cosmo_vs_beff"][m]["fs8"]["mean_std"] for m in methods]
     rs = [d2["cosmo_vs_beff"][m]["fs8"]["r_sigma"] for m in methods]
-    ax.errorbar(b_sig, rs, xerr=b_se, fmt="o", markersize=5.0, color=PALETTE["black"],
-                ecolor=PALETTE["grey"], elinewidth=1.0, capsize=2.5, zorder=3)
-    # Place labels cleanly in empty regions with thin leader lines where dots cluster
+    rs_lo = [d2["cosmo_vs_beff"][m]["fs8"]["r_sigma"] - d2["cosmo_vs_beff"][m]["fs8"]["r_sigma_ci95"][0] for m in methods]
+    rs_hi = [d2["cosmo_vs_beff"][m]["fs8"]["r_sigma_ci95"][1] - d2["cosmo_vs_beff"][m]["fs8"]["r_sigma"] for m in methods]
+
+    for m, bx, berr, ry, rlo, rhi, col in zip(
+        ["U-rad", "U-pp", "M-rad", "M-pp", "B1-W", "B1-H"], b_sig, b_se, rs, rs_lo, rs_hi, cols
+    ):
+        ax.errorbar(
+            [bx], [ry], xerr=[berr], yerr=[[rlo], [rhi]],
+            fmt="o", markersize=5.0, color=col, ecolor=col,
+            elinewidth=0.9, capsize=2.0, alpha=0.85, zorder=3,
+        )
+
     label_pos = {
-        "B1-W": (-0.08, 1.48, "left", False),
-        "M-pp": (-0.54, 1.15, "left", True),
-        "U-pp": (0.14, 1.17, "left", True),
-        "B1-H": (-0.56, 0.94, "left", True),
-        "M-rad": (-0.30, 0.84, "left", True),
-        "U-rad": (0.15, 0.84, "left", True),
+        "B1-W": (-0.28, 1.48, "left", True),
+        "M-pp": (-0.52, 1.13, "left", True),
+        "U-pp": (0.20, 1.15, "left", True),
+        "U-rad": (0.23, 0.96, "left", True),
+        "M-rad": (0.20, 0.78, "left", True),
+        "B1-H": (-0.52, 0.78, "left", True),
     }
     for m, bx, ry, col in zip(["U-rad", "U-pp", "M-rad", "M-pp", "B1-W", "B1-H"], b_sig, rs, cols):
-        ax.scatter([bx], [ry], color=col, s=38, zorder=4)
         lx, ly, ha, use_arrow = label_pos[m]
         kw = dict(arrowprops=dict(arrowstyle="-", color=PALETTE["grey"], lw=0.6, shrinkA=1, shrinkB=4)) if use_arrow else {}
-        ax.annotate(m, xy=(bx, ry), xytext=(lx, ly), fontsize=7.0, ha=ha, va="center", **kw)
-    ax.axhspan(0.80, 1.25, color=PALETTE["sky"], alpha=0.18, label=r"Target $r_\sigma$")
+        ax.annotate(m, xy=(bx, ry), xytext=(lx, ly), fontsize=6.9, ha=ha, va="center", color=PALETTE["black"], **kw)
+
+    ax.axhspan(0.80, 1.25, color=PALETTE["sky"], alpha=0.16, label=r"Target $r_\sigma$")
     ax.axvline(0.0, color=PALETTE["black"], ls=":", lw=0.8)
     ax.axhline(1.0, color=PALETTE["black"], ls="--", lw=0.8)
-    ax.set_xlim(-0.75, 0.48)
-    ax.set_ylim(0.78, 1.56)
+    ax.set_xlim(-0.78, 0.54)
+    ax.set_ylim(0.65, 1.68)
     ax.set_xlabel(r"$f\sigma_8$ bias / $\langle\sigma\rangle$")
     ax.set_ylabel(r"Calibration ratio $r_\sigma(f\sigma_8)$")
     ax.set_title(r"(b) $f\sigma_8$ bias vs. calibration")
@@ -248,7 +263,7 @@ def make_fig_baselines_2x2(exp2_path, exp4_path, out_path):
 
 def make_fig_recon_boundary(exp2_path, out_path):
     d2 = _load(exp2_path)
-    fig, axes = plt.subplots(1, 3, figsize=(7.4, 2.85), dpi=300)
+    fig, axes = plt.subplots(1, 3, figsize=(7.4, 2.9), dpi=300)
 
     # Panel A: r(k)
     ax = axes[0]
@@ -284,13 +299,19 @@ def make_fig_recon_boundary(exp2_path, out_path):
     ax.set_ylim(0.45, 1.0)
     ax.set_title(r"(b) Boundary & hole accuracy")
 
-    # Panel C: Posterior coverage of U-rad displacement draws
+    # Panel C: Posterior coverage of U-rad displacement draws (with mock-to-mock 1-sigma SE bars)
     ax = axes[2]
-    cov68 = [d2["recon_boundary"]["U-rad"][b]["cov68"] for b in bins if b in d2["recon_boundary"]["U-rad"]]
-    cov95 = [d2["recon_boundary"]["U-rad"][b]["cov95"] for b in bins if b in d2["recon_boundary"]["U-rad"]]
+    present_bins = [b for b in bins if b in d2["recon_boundary"]["U-rad"]]
+    cov68 = [d2["recon_boundary"]["U-rad"][b]["cov68"] for b in present_bins]
+    cov95 = [d2["recon_boundary"]["U-rad"][b]["cov95"] for b in present_bins]
+    se68 = [d2["recon_boundary"]["U-rad"][b].get("cov68_se", 0.0) for b in present_bins]
+    se95 = [d2["recon_boundary"]["U-rad"][b].get("cov95_se", 0.0) for b in present_bins]
     x_c = np.arange(len(cov68))
     ax.bar(x_c - 0.17, cov68, width=0.34, color=PALETTE["blue"], alpha=0.85, label="68% CI")
     ax.bar(x_c + 0.17, cov95, width=0.34, color=PALETTE["green"], alpha=0.85, label="95% CI")
+    if any(s > 0 for s in se68):
+        ax.errorbar(x_c - 0.17, cov68, yerr=se68, fmt="none", ecolor=PALETTE["black"], capsize=2.0, lw=0.85)
+        ax.errorbar(x_c + 0.17, cov95, yerr=se95, fmt="none", ecolor=PALETTE["black"], capsize=2.0, lw=0.85)
     ax.axhline(0.683, color=PALETTE["blue"], ls="--", lw=1.0)
     ax.axhline(0.954, color=PALETTE["green"], ls="--", lw=1.0)
     ax.set_xticks(x_c)
@@ -402,6 +423,66 @@ def make_fig_desi_lrg(exp5_path, out_path):
     print(f"[fig] {out_path}", flush=True)
 
 
+def make_fig_scaling(exp6_path, out_path):
+    d6 = _load(exp6_path)
+    fig, axes = plt.subplots(1, 3, figsize=(7.6, 2.85), dpi=300)
+
+    # Panel A: Accumulation time vs N_r (U-rad vs M-rad CIC)
+    ax = axes[0]
+    nr_rows = d6["nr_sweep"]
+    nrs = np.array([r["N_r"] for r in nr_rows], dtype=float)
+    tu = np.array([r["t_accum_urad_s"] for r in nr_rows], dtype=float)
+    tm = np.array([r["t_accum_mrad_s"] for r in nr_rows], dtype=float)
+    ax.loglog(nrs, tu, "-o", color=PALETTE["blue"], lw=1.4, markersize=4.5, label="U-rad (unbinned)")
+    ax.loglog(nrs, tm, "--s", color=PALETTE["green"], lw=1.4, markersize=4.5, label="M-rad (CIC)")
+    slope_nr = d6["power_law_fits"]["t_accum_vs_Nr"]["slope"]
+    if slope_nr is not None:
+        ax.text(0.05, 0.88, rf"$\propto N_r^{{{slope_nr:.2f}}}$", transform=ax.transAxes, fontsize=7.6, color=PALETTE["blue"])
+    ax.set_xlabel(r"Random catalog size $N_r$")
+    ax.set_ylabel(r"Moment accumulation time [s]")
+    ax.legend(frameon=False, loc="lower right", fontsize=7.0)
+    ax.set_title(r"(a) Scaling vs. $N_r$ ($M=1622$)")
+
+    # Panel B: Wall-clock setup & sampler time vs k_max (M, K)
+    ax = axes[1]
+    k_rows = d6["kmax_sweep"]
+    ks = np.array([r["k_max"] for r in k_rows], dtype=float)
+    tmom = np.array([r["t_moments_s"] for r in k_rows], dtype=float)
+    tcheb = np.array([r["t_cheb_s"] for r in k_rows], dtype=float)
+    tnuts = np.array([r["t_nuts_1chain_s"] for r in k_rows], dtype=float)
+    timh = np.array([r["t_imh_s"] for r in k_rows], dtype=float)
+    ax.semilogy(ks, tmom, "-o", color=PALETTE["blue"], lw=1.4, markersize=4.2, label="Moments")
+    ax.semilogy(ks, tnuts, "-s", color=PALETTE["orange"], lw=1.4, markersize=4.2, label="NUTS (1 ch.)")
+    ax.semilogy(ks, tcheb, "--^", color=PALETTE["green"], lw=1.3, markersize=4.2, label="Cheb-16")
+    ax.semilogy(ks, timh, ":d", color=PALETTE["purple"], lw=1.3, markersize=4.2, label="IMH")
+    ax.set_xlabel(r"$k_{\max}\;[h\,\mathrm{Mpc}^{-1}]$")
+    ax.set_ylabel(r"Wall-clock time [s]")
+    ax.legend(frameon=False, loc="upper left", fontsize=6.7)
+    ax.set_title(r"(b) Stage times vs. $k_{\max}$")
+
+    # Panel C: Single likelihood & gradient evaluation time vs Slepian K + cubic extrapolation
+    ax = axes[2]
+    Ks = np.array([r["K"] for r in k_rows], dtype=float)
+    tll = np.array([r["t_ll_ms"] for r in k_rows], dtype=float)
+    tgr = np.array([r["t_grad_ms"] for r in k_rows], dtype=float)
+    ax.loglog(Ks, tll, "-o", color=PALETTE["blue"], lw=1.4, markersize=4.5, label=r"$\ln p(\mathbf{z}\mid\theta)$")
+    ax.loglog(Ks, tgr, "-s", color=PALETTE["orange"], lw=1.4, markersize=4.5, label=r"$\nabla\ln p$")
+    ext = d6.get("extrapolation_kmax_020", {})
+    if ext.get("K_est") and ext.get("t_ll_cubic_ms"):
+        ax.loglog([Ks[-1], ext["K_est"]], [tll[-1], ext["t_ll_cubic_ms"]], "--", color=PALETTE["grey"], lw=1.0)
+        ax.scatter([ext["K_est"]], [ext["t_ll_cubic_ms"]], marker="*", s=55, color=PALETTE["orange"], zorder=5,
+                   label=r"$k_{\max}=0.20$ ($\mathcal{O}(K^3)$)")
+    ax.set_xlabel(r"Slepian dimension $K$")
+    ax.set_ylabel(r"Step time [ms]")
+    ax.legend(frameon=False, loc="upper left", fontsize=6.6)
+    ax.set_title(r"(c) Per-step cost vs. $K$")
+
+    fig.tight_layout()
+    fig.savefig(out_path)
+    plt.close(fig)
+    print(f"[fig] {out_path}", flush=True)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--indir", default="outputs/lgcp_rsd")
@@ -416,13 +497,19 @@ def main():
     if (indir / "exp1_selftest.json").exists():
         make_fig_slepian_spectrum(indir / "exp1_selftest.json", outdir / "fig_slepian_spectrum.pdf")
     if (indir / "exp3_sbc_selftest.json").exists() and (indir / "exp3_sbc_2lpt.json").exists():
-        make_fig_sbc_ecdf(indir / "exp3_sbc_selftest.json", indir / "exp3_sbc_2lpt.json", outdir / "fig_sbc_ecdf.pdf")
+        trunc_p = indir / "exp3_sbc_truncation.json"
+        make_fig_sbc_ecdf(
+            indir / "exp3_sbc_selftest.json", indir / "exp3_sbc_2lpt.json",
+            outdir / "fig_sbc_ecdf.pdf", sbc_trunc_path=trunc_p if trunc_p.exists() else None,
+        )
     if (indir / "exp2_fiducial_2lpt.json").exists() and (indir / "exp4_robustness.json").exists():
         make_fig_baselines_2x2(indir / "exp2_fiducial_2lpt.json", indir / "exp4_robustness.json", outdir / "fig_baselines_2x2.pdf")
     if (indir / "exp2_fiducial_2lpt.json").exists():
         make_fig_recon_boundary(indir / "exp2_fiducial_2lpt.json", outdir / "fig_recon_boundary.pdf")
     if (indir / "exp5_desi_lrg.json").exists():
         make_fig_desi_lrg(indir / "exp5_desi_lrg.json", outdir / "fig_desi_lrg.pdf")
+    if (indir / "exp6_scaling.json").exists():
+        make_fig_scaling(indir / "exp6_scaling.json", outdir / "fig_scaling.pdf")
 
 
 if __name__ == "__main__":
