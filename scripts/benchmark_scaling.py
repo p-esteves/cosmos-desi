@@ -118,7 +118,7 @@ def run_scaling_benchmark(outdir="outputs/lgcp_rsd", fast=False):
     # 2. Sweep over k_max (M and K scaling) at fixed N_r
     # ------------------------------------------------------------------
     nr_k = 20_000 if fast else 184_000
-    kmax_grid = [0.040, 0.050, 0.060] if fast else [0.050, 0.060, 0.070, 0.085, 0.100, 0.115]
+    kmax_grid = [0.040, 0.050, 0.060] if fast else [0.050, 0.060, 0.070, 0.085, 0.100]
     ran_k = ran_max[:nr_k]
     gal_k = sv.make_randoms(int(nr_k // 3), rng)
     emb_k = basis.make_embedding(ran_k, pad)
