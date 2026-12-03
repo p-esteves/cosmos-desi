@@ -130,9 +130,9 @@ can preserve calibrated uncertainty quantification. Our contributions are:
   Rao--Blackwellized collapsed Gaussian marginal likelihood (exact within the
   second-order LGCP approximation) that eliminates hierarchical funnel
   pathologies and enables rapid 4-chain NUTS and independence
-  Metropolis--Hastings sampling (checked with Pareto-smoothed importance
-  sampling diagnostics~\cite{Vehtari2024} in our software), followed by
-  conditional Wiener sampling~\cite{Fisher1995,Zaroubi1995} of the 3D
+  Metropolis--Hastings sampling (certified per posterior with Pareto-smoothed
+  importance sampling diagnostics~\cite{Vehtari2024} and automatic NUTS
+  fallback), followed by conditional Wiener sampling~\cite{Fisher1995,Zaroubi1995} of the 3D
   peculiar-velocity displacement field $f\vpsi(\vx)$ with pointwise
   uncertainty intervals.
   \item Calibration tested by simulation-based calibration
@@ -184,7 +184,7 @@ at the effective redshift as a real Fourier series truncated at $k_{\max}$,
 where $\vk_n = 2\pi \bm n / \bm L_e$, $\mathcal H$ is the half-space of modes
 with $0<|\vk_n|<k_{\max}$, and $W(k)$ is a smoothing kernel applied during
 post-inference field reconstruction ($W(k)=1$ in the raw likelihood prior,
-$W(k)=\exp(-k^2R_s^2/2)$ in field evaluation). For a Gaussian random field with
+$W(k)=\exp(-k^2R_s^2/2)\,\mathbb{I}(k\ge k_{\min,\rm rec})$ in field evaluation). For a Gaussian random field with
 linear power spectrum $P_{L,1}(k;\Omega_m)$ normalized to $\sigma_8(z)=1$ in
 the embedding volume $V_e = L_{e,x} L_{e,y} L_{e,z}$, the prior on the
 unsmoothed coefficient vector $\bm c_1 = (\bm a, \bm b) \in \mathbb R^{2M}$ is
@@ -225,9 +225,10 @@ $N\times 2M$ design matrices $\mathsf D$ and $\mathsf E$:
 \end{equation}
 where $\mathsf D = [\mathsf C, \mathsf S]$ with $C_{in} = \cos(\vk_n\!\cdot\!\vx_i)$,
 $S_{in} = \sin(\vk_n\!\cdot\!\vx_i)$, and $\mathsf E = \mathsf R -
-(\alpha(r)/r)\mathsf U$, with local mode cosine $\mu_{in} =
-\hat{\vk}_n\!\cdot\!\rhat_i$, $R_{in} = [\mu_{in}^2 C_{in}, \mu_{in}^2 S_{in}]$,
-and $U_{in} = [-(\mu_{in}/k_n)S_{in}, (\mu_{in}/k_n)C_{in}]$. In the
+\operatorname{diag}(\alpha(r)/r)\mathsf U$, with local mode cosine
+$\mu_{in} = \hat{\vk}_n\!\cdot\!\rhat_i$, block entries
+$(\mu_{in}^2 C_{in}, \mu_{in}^2 S_{in})$ for $\mathsf R$, and
+$(-(\mu_{in}/k_n)S_{in}, (\mu_{in}/k_n)C_{in})$ for $\mathsf U$. In the
 plane-parallel limit ($\rhat\to\hat{\bm z}$, $\alpha/r\to 0$), $\mathsf E$
 reduces identically to $\mu_n^2 \mathsf D$. We estimate $d\ln\nbar_w/d\ln r$
 from the weighted random catalog via a smoothing cubic spline in $\ln r$.
@@ -270,18 +271,18 @@ Eq.~\eqref{eq:cxy} to a rank-$B$ sum over $B$ equal-weight radial shells
 $s=1,\dots,B$:
 \begin{equation}\label{eq:ric}
 \begin{aligned}
-  \mathsf C_{XY}^{(B)} &= \frac{N_g^{\rm w}}{N_r^{\rm w}}\mathsf X_r^\top \operatorname{diag}(\bm w_r)\mathsf Y_r\\
-  &\quad - \sum_{s=1}^{B} \frac{N_{g,s}^{\rm w}}{(N_{r,s}^{\rm w})^2}(\mathsf X_{r,s}^\top \bm w_{r,s})(\mathsf Y_{r,s}^\top \bm w_{r,s})^\top,
+  \mathsf C_{XY}^{(B)} &= \frac{N_g^{\rm w}}{N_r^{\rm w}}\bigg[\mathsf X_r^\top \operatorname{diag}(\bm w_r)\mathsf Y_r\\
+  &\quad - \sum_{s=1}^{B} \frac{1}{N_{r,s}^{\rm w}}(\mathsf X_{r,s}^\top \bm w_{r,s})(\mathsf Y_{r,s}^\top \bm w_{r,s})^\top\bigg],
 \end{aligned}
 \end{equation}
 with shell-wise mean subtraction $\bm d_{\rm net} = \sum_s(\mathsf D_{g,s}^\top
 \bm w_{g,s} - \alpha_s \mathsf D_{r,s}^\top \bm w_{r,s})$ ($\alpha_s =
 N_{g,s}^{\rm w}/N_{r,s}^{\rm w}$) and analogously for $\bm e_{\rm net}$ and the
-shot-noise covariance; $B=1$ reduces identically to Eq.~\eqref{eq:cxy}. Likewise, the combined
-galaxy-plus-random shot-noise covariance $\mathsf C_{{\rm shot},XY}$ of the
-linear Poisson estimator is given by the quadratic-weight moments $\mathsf
-X_r^\top \operatorname{diag}(\bm w_r^2)\mathsf Y_r$ (scaled by the galaxy
-weight-variance ratio $\langle w_g^2\rangle / \langle w_r^2\rangle$); for unit
+shot-noise covariance; $B=1$ reduces identically to Eq.~\eqref{eq:cxy}. Likewise,
+the combined galaxy-plus-random shot-noise covariance $\mathsf C_{{\rm shot},XY}$
+of the linear Poisson estimator is given by the centered quadratic-weight
+moments $\mathsf X_r^\top \operatorname{diag}(\bm w_r^2)\mathsf Y_r$ scaled by
+$(\sum_i w_i^2 / \sum_j (w_j^{\rm r})^2 + \alpha_{\rm ran}^2)$; for unit
 weights, $\mathsf C_{{\rm shot},XY} = (1+\alpha_{\rm ran})\mathsf C_{XY} \equiv
 \tau_{\rm shot}\mathsf C_{XY}$.
 
@@ -304,12 +305,16 @@ fixed-$\beta_{\rm fid}$ linear compression (strictly lossless only at
 $\beta = \beta_{\rm fid}$; sensitivity to $\beta_{\rm fid}$ is verified in
 Sec.~\ref{sec:results}). Whitening by the Cholesky factor $\mathsf L_Q$ of its
 shot-noise covariance $\mathsf C_{{\rm shot},QQ,S} = \mathsf W_S^\top \mathsf
-C_{{\rm shot},QQ}\mathsf W_S$ produces a parameter-independent whitened data
-vector $\bm z = \mathsf L_Q^{-1}\bm q_S \in \mathbb R^K$ with forward operator
-$\mathsf B(\bm\theta) = (\beta_b\mathsf F_D + \beta_f\mathsf F_E)
-\operatorname{diag}(\bm a_1(\Omega_m))$, where $\mathsf F_D = \mathsf
-L_Q^{-1}\mathsf W_S^\top \mathsf C_{QD}$ and $\mathsf F_E = \mathsf
-L_Q^{-1}\mathsf W_S^\top \mathsf C_{QE}$. Integrating out $\bm\xi \sim
+C_{{\rm shot},QQ}\mathsf W_S$ (with $\mathsf C_{{\rm shot},QQ} = \mathsf
+C_{{\rm shot},DD} + \beta_{\rm fid}(\mathsf C_{{\rm shot},DE} + \mathsf
+C_{{\rm shot},DE}^\top) + \beta_{\rm fid}^2\mathsf C_{{\rm shot},EE}$) produces
+a parameter-independent whitened data vector $\bm z = \mathsf L_Q^{-1}\bm q_S
+\in \mathbb R^K$ with forward operator $\mathsf B(\bm\theta) = (\beta_b\mathsf
+F_D + \beta_f\mathsf F_E)\operatorname{diag}(\bm a_1(\Omega_m))$, where
+$\mathsf F_D = \mathsf L_Q^{-1}\mathsf W_S^\top \mathsf C_{QD}$,
+$\mathsf F_E = \mathsf L_Q^{-1}\mathsf W_S^\top \mathsf C_{QE}$,
+$\mathsf C_{QD} = \mathsf C_{DD} + \beta_{\rm fid}\mathsf C_{DE}^\top$, and
+$\mathsf C_{QE} = \mathsf C_{DE} + \beta_{\rm fid}\mathsf C_{EE}$. Integrating out $\bm\xi \sim
 \mathcal N(\bm 0, \mathsf I_{2M})$ analytically within this second-order
 Gaussian model yields the Rao--Blackwellized marginal log-likelihood:
 \begin{equation}\label{eq:marginal}
@@ -376,6 +381,8 @@ shot}$ identically for unit-weight mocks, and an approximation to the full
 quadratic-weight covariance $\mathsf C_{{\rm shot},QQ}$ used in
 Eq.~\eqref{eq:marginal} when per-object weights vary spatially). Drawing
 $\bm\xi^{(s)} = \hat{\bm\xi} + \mathsf L_{\Lambda}^{-\top}\bm\epsilon^{(s)}$
+(with Cholesky factor $\mathsf\Lambda = \mathsf L_\Lambda\mathsf L_\Lambda^\top$
+and $\bm\epsilon^{(s)}\sim\mathcal N(\bm 0,\mathsf I_{2M})$)
 across parameter draws yields joint posterior realizations of the physical
 peculiar-velocity displacement $f\vpsi(\vx) = \beta_f\vpsi_1(\vx)$ and its
 pointwise credible intervals at arbitrary positions, including inside masked
@@ -418,10 +425,12 @@ priors (summarized in Table~\ref{tab:variants}):
   \item[(B1) Window-convolved multipoles] Yamamoto-style $P_0(k)$ and
   $P_2(k)$ bandpowers extracted from $(\bm d_{\rm net},\bm e_{\rm net})$ with
   window-convolution matrices derived directly from $(\mathsf C_{DD},\mathsf
-  C_{DE},\mathsf C_{EE})$ and evaluated with NUTS under both (i) the analytic
-  four-point Gaussian Wick covariance (\texttt{B1-Wick}) and (ii) an empirical
-  covariance from 40 independent auxiliary 2LPT mocks with the Hartlap (2007)
-  precision correction~\cite{Hartlap2007} (\texttt{B1-Hartlap}).
+  C_{DE},\mathsf C_{EE})$, sampled with the same PSIS-$\hat k$-certified
+  IMH/NUTS pipeline in mock ensembles and four-chain NUTS on DESI DR1 under
+  both (i) the analytic four-point Gaussian Wick covariance (\texttt{B1-Wick})
+  and (ii) an empirical covariance from 40 independent auxiliary 2LPT mocks
+  with the Hartlap (2007) precision correction~\cite{Hartlap2007}
+  (\texttt{B1-Hartlap}).
   \item[(B2) Mesh FLI (\texttt{M-pp} and \texttt{M-rad})] The \emph{same} field-level model
   as Sec.~\ref{sec:model}, but with galaxies and randoms assigned onto a
   $12\,h^{-1}\mathrm{Mpc}$ mesh via cloud-in-cell (CIC) before evaluating
@@ -522,10 +531,10 @@ $0.43\sigma$ in $\Omega_m$, $0.34\sigma$ in $b\sigma_8$, and $0.15\sigma$ in
 $f\sigma_8$, with widths matching to within $7\%$. Because these differences
 exceed the Monte Carlo error of either sampler, we attribute them to the
 independence proposal under-covering the curved $(\Omega_m, b\sigma_8)$
-degeneracy for that realization; for this reason the DESI results are
-obtained with NUTS, and the IMH-based ensemble results should be read with
-this per-realization uncertainty in mind. Only one NUTS cross-check per
-forward model was run, which is a limitation of the present validation.
+degeneracy for that realization. This single-realization check motivated
+running four-chain NUTS directly on DESI DR1 and equipping all Protocol~v2
+mock ensembles (Exp.~2, Exp.~3b, and Exp.~5a) with per-posterior PSIS-$\hat k$
+diagnostics and automatic NUTS fallback (achieving $0$ uncertified posteriors).
 
 \begin{figure*}[t]
   \centering
@@ -547,7 +556,7 @@ $\Omega_m=0.315$, $b\sigma_8=1.249$, $f\sigma_8=0.475$). The linear-Cox and
 exponential-link LGCP ensembles give comparable results: $r_\sigma = 0.94$ vs.\
 $0.93$ for $\Omega_m$, $1.05$ vs.\ $0.94$ for $b\sigma_8$, and $0.77$ vs.\
 $0.78$ for $f\sigma_8$, with $68\%/95\%$ coverage for $f\sigma_8$ of
-$70\%/97\%$ and $75\%/95\%$. We therefore find no evidence that the
+$70\%/97.5\%$ and $75\%/95\%$. We therefore find no evidence that the
 second-order Gaussian marginal distorts inference on LGCP data relative to
 data generated from the linear intensity at these scales.
 
@@ -625,7 +634,7 @@ $f\sigma_8$ & $+0.09$ & $1.09$ & $0.63$ & $0.95$ & $0.771$ \\
 $b\sigma_8$ & $+0.02$ & $1.11$ & $0.61$ & $0.95$ & $0.440$ \\
 \midrule
 \multicolumn{6}{l}{\emph{Independent 2LPT+$b_2$+BAO+FoG mocks ($N_{\rm SBC}=200$)}} \\
-$\Omega_m$  & $-0.69$ & $1.09$ & $0.55$ & $0.85$ & $<0.001$ \\
+$\Omega_m$  & $-0.69$ & $1.09$ & $0.55$ & $0.86$ & $<0.001$ \\
 $\sigma_8$  & $+0.34$ & $1.03$ & $0.66$ & $0.90$ & $<0.001$ \\
 $b_1$       & $+0.34$ & $1.34$ & $0.55$ & $0.85$ & $<0.001$ \\
 $f\sigma_8$ & $+0.10$ & $1.05$ & $0.62$ & $0.91$ & $0.002$ \\
@@ -802,7 +811,7 @@ embedding padding $\ell_{\rm pad}\in\{30, 50, 80\}\,h^{-1}\mathrm{Mpc}$ keeps
 the Slepian mode count ($K=447, 442, 447$) and width ($0.199, 0.208, 0.200$)
 stable; and scanning $k_{\max}\in\{0.060, 0.070, 0.085\}\,h\,\mathrm{Mpc}^{-1}$
 ($K=285, 442, 795$) follows the expected $1/\sqrt{K}$ mode-counting scaling
-($\sigma(f\sigma_8) = 0.248, 0.208, 0.169$; $\sigma(b\sigma_8) = 0.307, 0.255,
+($\sigma(f\sigma_8) = 0.248, 0.208, 0.169$; $\sigma(b\sigma_8) = 0.308, 0.255,
 0.173$), with $f\sigma_8$ bias moving from $+0.12\sigma$ to $-0.05\sigma$ at
 $k_{\max}=0.085\,h\,\mathrm{Mpc}^{-1}$.
 
@@ -873,7 +882,7 @@ LRG1 NGC sub-volumes~\cite{DESI2024_II,DESI_DR1} ($0.40 \le z \le 0.60$,
 $129{,}970$ galaxies and $838{,}267$ randoms in total, with
 $N_r/N_g \in [6.07, 6.84]$ and quadratic-weight $w^2$ shot-noise covariance). All four-chain NUTS runs across the three patches and
 both free-growth and GR parameterizations converged with zero divergent
-transitions, $\hat R_{\max} \le 1.0075$, and $\mathrm{ESS}_{\min} \ge 262$.
+transitions, $\hat R_{\max} \le 1.008$, and $\mathrm{ESS}_{\min} \ge 262$.
 
 \begin{figure*}[t]
   \centering
@@ -894,7 +903,7 @@ disjoint sub-volumes ($0.40 \le z \le 0.60$, $k_{\rm fit}=0.055\,h\,\mathrm{Mpc}
 and their inverse-variance combinations. The B1 baseline on DESI uses the
 analytic Wick covariance (shown for reference only, as Wick covariance is
 uncalibrated on nonlinear mocks). All four-chain NUTS runs achieved zero
-divergences and $\hat R \le 1.0075$.}
+divergences and $\hat R \le 1.008$.}
 
 \setlength{\tabcolsep}{5.0pt}\footnotesize
 \begin{tabular}{lcccccccc}
@@ -931,7 +940,7 @@ the three disjoint volumes by inverse-variance weighting yields:
   \item \emph{General relativity ($f=\Omega_m(z)^{0.55}$):}
   $f\sigma_8 = 0.503 \pm 0.076$ ($+0.37\sigma$ from Planck 2018 $\Lambda$CDM,
   and close to B1-GR's $0.499 \pm 0.079$), with combined parameters
-  $\Omega_m = 0.358 \pm 0.056$, $\sigma_8 = 0.853 \pm 0.120$, and
+  $\Omega_m = 0.357 \pm 0.056$, $\sigma_8 = 0.853 \pm 0.120$, and
   $b = 2.22 \pm 0.40$.
 \end{itemize}
 
@@ -953,9 +962,10 @@ controlled experiments clarify both what works and where the model breaks down:
   while \texttt{U-rad} matches mock-calibrated \texttt{B1-Hartlap} without
   requiring an auxiliary mock covariance suite. Removing the mesh eliminates
   mass-assignment deconvolution and aliasing by construction, but dense unbinned
-  accumulation scales as $\mathcal O(N_r M)$ and each marginal-likelihood
-  Cholesky factorization scales as $\mathcal O(K^3)$ (with $M, K \propto
-  k_{\max}^3 V_e$). Increasing $k_{\max}$ from $0.070$ to
+  accumulation scales as $\mathcal O(N_g M)$ for linear galaxy vectors and
+  $\mathcal O(N_r M^2)$ for random second-moment matrices, while each
+  marginal-likelihood Cholesky factorization scales as $\mathcal O(K^3)$ (with
+  $M, K \propto k_{\max}^3 V_e$). Increasing $k_{\max}$ from $0.070$ to
   $0.20\,h\,\mathrm{Mpc}^{-1}$ on the same box would multiply $M$ by
   $\sim 23\times$ and $K^3$ by $\sim 10^4\times$, making the dense formulation
   prohibitive at nonlinear wavenumbers without low-rank/Woodbury Slepian
