@@ -101,7 +101,7 @@ def make_fig_slepian_spectrum(exp1_path, out_path):
     x = np.arange(len(params))
     w = 0.32
     for offset, (vkey, vlab, col) in enumerate([
-        ("linear_cox", "Linear Cox (exact)", PALETTE["blue"]),
+        ("linear_cox", "Linear Cox (linear link)", PALETTE["blue"]),
         ("lgcp_exp", "LGCP (log link)", PALETTE["orange"]),
     ]):
         m = d["variants"][vkey]
