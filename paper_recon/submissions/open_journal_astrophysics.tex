@@ -48,16 +48,17 @@ independent 2LPT mocks with quadratic bias, BAO wiggles, fingers of God, and a
 masked $32^\circ$ cone, the unbinned radial posterior (\texttt{U-rad}) gives
 $f\sigma_8$ bias $+0.09\sigma$, $r_\sigma=0.96$ ($95\%$ CI $[0.72,1.16]$),
 $70\%/95\%$ coverage, and $\mathrm{CRPS}=0.119$, matching Hartlap-calibrated
-multipoles ($\mathrm{CRPS}=0.124$) without auxiliary mocks; radial versus
-plane-parallel CRPS differences ($-3.9\%$ to $-7.2\%$) are non-significant
-($p_{\rm Holm}=0.41$). Matched-prior SBC passes across all five parameters on
-linear-Cox catalogs once zero-truncation is controlled via a low-variance prior
-($p_{\rm ECDF}\in[0.27,0.93]$) or Stein's-lemma attenuation
-($p_{\rm ECDF}\in[0.35,0.78]$); on $N=30$ shuffled-random 2LPT mocks, rank-10
-radial integral constraint reduces $f\sigma_8$ bias from $-0.17\sigma$ to
-$-0.01\sigma$. On DESI DR1 LRG1 NGC ($129{,}970$ galaxies, $z_{\rm eff}=0.509$),
-the model yields $f\sigma_8=0.600\pm 0.126$ (free growth) and $0.503\pm 0.076$
-(general relativity, $0.37\sigma$ from Planck 2018).
+multipoles ($\mathrm{CRPS}=0.124$) without auxiliary mocks ($p_{\rm Holm}=0.41$
+versus plane-parallel). Certified SBC passes across all five parameters on
+linear-Cox catalogs under a low-variance prior ($p_{\rm ECDF}\in[0.27,0.93]$)
+or Stein's-lemma attenuation ($p_{\rm ECDF}\in[0.35,0.78]$), passes for
+$f\sigma_8$ on $200$ 2LPT mocks ($p_{\rm ECDF}=0.060$, 30-mock NUTS audit
+$p_{\rm KS}\ge 0.999$), and validates rank-10 RIC on shuffled-random mocks
+($f\sigma_8$ bias $-0.17\sigma\to-0.01\sigma$). Scaling benchmarks on T4 GPUs
+quantify $N_r^{0.98}$ unbinned versus flat CIC cost and dense limits toward
+$k_{\max}=0.20\,h\,\mathrm{Mpc}^{-1}$. On DESI DR1 LRG1 NGC ($129{,}970$
+galaxies), $f\sigma_8=0.503\pm 0.076$ under general relativity ($0.37\sigma$
+from Planck 2018).
 \end{abstract}
 
 \keywords{Large-scale structure of the universe; Redshift surveys; Cosmological parameters; Astrostatistics techniques; Spatial point processes; Markov chain Monte Carlo}
@@ -499,13 +500,14 @@ Appendix~\ref{app:protocol}.
 \section{Results}\label{sec:results}
 % ---------------------------------------------------------------------
 
-The baseline experiments (Exp.~1, 3, 4, and 5) were executed on a single NVIDIA
-A100 GPU (Google Colab, JAX~0.11.1), while the expanded Protocol~v2 ensembles
-(Exp.~2 with $N=60$ mocks, the two-arm Exp.~3b truncation suite, and Exp.~5a
-RIC validation) were executed on NVIDIA T4 GPUs (Kaggle, JAX~0.11.1); all 24
-unit tests of the package passed before execution. Most of the wall-clock cost
-lies in CPU-side catalog generation and moment accumulation rather than in
-posterior sampling.
+The baseline experiments (Exp.~1, 4, and the $B=1$ DESI DR1 run) were executed
+on a single NVIDIA A100 GPU (Google Colab, JAX~0.11.1), while all Protocol~v2
+ensembles and benchmarks (Exp.~2 with $N=60$ mocks, certified Exp.~3 SBC with
+the 30-mock NUTS audit, the two-arm Exp.~3b truncation suite, Exp.~5a RIC
+validation, and Exp.~6 scaling) were executed on NVIDIA T4 GPUs (Kaggle,
+JAX~0.11.1); all 24 unit tests of the package passed before execution. Most of
+the wall-clock cost lies in CPU-side catalog generation and moment accumulation
+rather than in posterior sampling.
 
 \subsection{Sampler verification and self-consistency}
 
@@ -582,33 +584,35 @@ SBC}=100$ linear-Cox realizations and $N_{\rm SBC}=200$ independent 2LPT mocks
   \caption{\label{fig:sbc}Simulation-based calibration ECDF differences
   $\hat F(u) - u$ with 95\% simultaneous uniformity bands~\cite{Sailynoja2022}
   (shaded blue) across all five monitored parameters ($\Omega_m, \sigma_8, b_1,
-  b\sigma_8, f\sigma_8$). Top row: uncorrected matched-prior linear-Cox
-  catalogs ($N_{\rm SBC}=100$), passing in $\Omega_m, \sigma_8, f\sigma_8$ but
-  showing the high-amplitude zero-truncation shift in $b\sigma_8$
-  ($p<0.001$). Middle row: Arm~B on the identical full prior with analytical
-  Stein's-lemma attenuation correction ($N_{\rm SBC}=100$), restoring full
-  five-parameter uniformity ($p\in[0.35,0.78]$). Bottom row: independent
-  nonlinear 2LPT+$b_2$+BAO+FoG mocks ($N_{\rm SBC}=200$), where $f\sigma_8$
-  remains nearly unbiased ($+0.10\sigma$, $r_\sigma=1.05$) while the
-  simultaneous test diagnoses physical misspecification in $\Omega_m$,
-  $\sigma_8$, $b_1$, and $b_1\sigma_8$.}
+  b\sigma_8, f\sigma_8$), all PSIS-$\hat k$ certified with automatic NUTS
+  fallback. Top row: uncorrected matched-prior linear-Cox catalogs
+  ($N_{\rm SBC}=100$), passing in $\Omega_m, \sigma_8, b_1, f\sigma_8$
+  ($p_{\rm ECDF}=0.947$ for $f\sigma_8$) while showing the high-amplitude
+  zero-truncation shift in $b\sigma_8$ ($p=0.002$). Middle row: Arm~B on the
+  identical full prior with analytical Stein's-lemma attenuation correction
+  ($N_{\rm SBC}=100$), restoring full five-parameter uniformity
+  ($p\in[0.35,0.78]$). Bottom row: independent nonlinear 2LPT+$b_2$+BAO+FoG
+  mocks ($N_{\rm SBC}=200$), where $f\sigma_8$ passes the simultaneous test
+  ($p=0.060$, $+0.10\sigma$, $r_\sigma=1.04$) while diagnosing physical
+  misspecification in $\Omega_m$, $\sigma_8$, $b_1$, and $b_1\sigma_8$.}
 \end{figure*}
 
 \begin{table}[t]
-\caption{\label{tab:calib}Matched-prior SBC summary on linear-Cox catalogs
-(uncorrected baseline, Arm~A low-variance prior, and Arm~B full prior with
-analytical Stein's-lemma attenuation correction; $N_{\rm SBC}=100$ each) and
-independent nonlinear 2LPT mocks ($N_{\rm SBC}=200$).}
+\caption{\label{tab:calib}Matched-prior SBC summary (PSIS-$\hat k$ certified
+with automatic NUTS fallback) on linear-Cox catalogs (uncorrected baseline,
+Arm~A low-variance prior, and Arm~B full prior with analytical Stein's-lemma
+attenuation correction; $N_{\rm SBC}=100$ each) and independent nonlinear 2LPT
+mocks ($N_{\rm SBC}=200$).}
 \begin{ruledtabular}
 \begin{tabular}{lccccc}
 Parameter & bias$/\sigma$ & $r_\sigma$ & 68\% cov. & 95\% cov. & $p_{\rm ECDF}$ \\
 \hline
 \multicolumn{6}{l}{\emph{Linear-Cox uncorrected ($N_{\rm SBC}=100$)}} \\
-$\Omega_m$  & $+0.13$ & $1.06$ & $0.69$ & $0.95$ & $0.206$ \\
-$\sigma_8$  & $-0.13$ & $1.08$ & $0.60$ & $0.92$ & $0.353$ \\
-$b_1$       & $-0.09$ & $1.06$ & $0.69$ & $0.92$ & $0.037$ \\
-$f\sigma_8$ & $-0.07$ & $1.06$ & $0.64$ & $0.94$ & $0.228$ \\
-$b\sigma_8$ & $-0.40$ & $1.40$ & $0.56$ & $0.87$ & $<0.001$ \\
+$\Omega_m$  & $+0.01$ & $0.99$ & $0.75$ & $0.96$ & $0.654$ \\
+$\sigma_8$  & $-0.02$ & $1.03$ & $0.61$ & $0.96$ & $0.624$ \\
+$b_1$       & $-0.23$ & $1.01$ & $0.65$ & $0.94$ & $0.065$ \\
+$f\sigma_8$ & $+0.00$ & $1.00$ & $0.70$ & $0.97$ & $0.947$ \\
+$b\sigma_8$ & $-0.45$ & $1.23$ & $0.64$ & $0.92$ & $0.002$ \\
 \hline
 \multicolumn{6}{l}{\emph{Arm~A: low-var.\ prior ($\sigma_\delta^{\rm med}=0.14$, $N=100$)}} \\
 $\Omega_m$  & $+0.05$ & $1.12$ & $0.61$ & $0.97$ & $0.680$ \\
@@ -625,29 +629,30 @@ $f\sigma_8$ & $+0.09$ & $1.09$ & $0.63$ & $0.95$ & $0.771$ \\
 $b\sigma_8$ & $+0.02$ & $1.11$ & $0.61$ & $0.95$ & $0.440$ \\
 \hline
 \multicolumn{6}{l}{\emph{Independent 2LPT+$b_2$+BAO+FoG mocks ($N_{\rm SBC}=200$)}} \\
-$\Omega_m$  & $-0.69$ & $1.09$ & $0.55$ & $0.86$ & $<0.001$ \\
-$\sigma_8$  & $+0.34$ & $1.03$ & $0.66$ & $0.90$ & $<0.001$ \\
-$b_1$       & $+0.34$ & $1.34$ & $0.55$ & $0.85$ & $<0.001$ \\
-$f\sigma_8$ & $+0.10$ & $1.05$ & $0.62$ & $0.91$ & $0.002$ \\
-$b_1\sigma_8$ & $+1.05$ & $1.54$ & $0.44$ & $0.71$ & $<0.001$ \\
+$\Omega_m$  & $-0.69$ & $1.08$ & $0.56$ & $0.88$ & $<0.001$ \\
+$\sigma_8$  & $+0.35$ & $1.02$ & $0.65$ & $0.91$ & $<0.001$ \\
+$b_1$       & $+0.33$ & $1.35$ & $0.55$ & $0.85$ & $<0.001$ \\
+$f\sigma_8$ & $+0.10$ & $1.04$ & $0.62$ & $0.90$ & $0.060$ \\
+$b_1\sigma_8$ & $+1.04$ & $1.53$ & $0.45$ & $0.70$ & $<0.001$ \\
 \end{tabular}
 \end{ruledtabular}
 \end{table}
 
-On uncorrected linear-Cox catalogs, $\Omega_m$, $\sigma_8$, and $f\sigma_8$
-pass the simultaneous S\"ailynoja ECDF uniformity test: $p_{\rm ECDF}=0.206$
-for $\Omega_m$ (bias $+0.13\sigma$, $r_\sigma=1.06$, $69\%/95\%$ coverage),
-$p_{\rm ECDF}=0.353$ for $\sigma_8$ ($-0.13\sigma$, $r_\sigma=1.08$,
-$60\%/92\%$ coverage), and $p_{\rm ECDF}=0.228$ for $f\sigma_8$
-($-0.07\sigma$, $r_\sigma=1.06$, $64\%/94\%$ coverage), confirming that the
-Exp.~1 fixed-point shift averages out under matched-prior draws. By contrast,
-the more tightly constrained combination $b\sigma_8$ shows a negative shift
-($-0.40\sigma$, $r_\sigma=1.40$, $p_{\rm ECDF}<0.001$), accompanied by a
-borderline departure in $b_1$ ($p_{\rm ECDF}=0.037$). By Stein's
-lemma~\cite{Stein1981}, truncating the linear Gaussian intensity at zero,
-$\lambda \propto \max(1+\delta,0)$, in the high-amplitude corners of the SBC
-prior ($\sigma_\delta \approx 0.6\text{--}0.8$) attenuates the effective linear
-amplitude by
+On uncorrected linear-Cox catalogs ($27/100$ automatic NUTS fallbacks, $0/100$
+uncertified), $\Omega_m$, $\sigma_8$, $b_1$, and $f\sigma_8$ all pass the
+simultaneous S\"ailynoja ECDF uniformity test: $p_{\rm ECDF}=0.654$ for
+$\Omega_m$ (bias $+0.01\sigma$, $r_\sigma=0.99$, $75\%/96\%$ coverage),
+$p_{\rm ECDF}=0.624$ for $\sigma_8$ ($-0.02\sigma$, $r_\sigma=1.03$,
+$61\%/96\%$ coverage), $p_{\rm ECDF}=0.065$ for $b_1$ ($-0.23\sigma$,
+$r_\sigma=1.01$, $65\%/94\%$ coverage), and $p_{\rm ECDF}=0.947$ for
+$f\sigma_8$ ($+0.00\sigma$, $r_\sigma=1.00$, $70\%/97\%$ coverage), confirming
+that the Exp.~1 fixed-point shift averages out under matched-prior draws. By
+contrast, the more tightly constrained combination $b\sigma_8$ shows a negative
+shift ($-0.45\sigma$, $r_\sigma=1.23$, $p_{\rm ECDF}=0.002$; median pointwise
+field dispersion $\sigma_\delta^{\rm med}=0.448$, maximum clipped fraction
+$18.1\%$). By Stein's lemma~\cite{Stein1981}, truncating the linear Gaussian
+intensity at zero, $\lambda \propto \max(1+\delta,0)$, in the high-amplitude
+corners of the SBC prior attenuates the effective linear amplitude by
 $c_{\rm Stein}(\sigma_\delta) = \Phi(1/\sigma_\delta)/[\Phi(1/\sigma_\delta)+\sigma_\delta\phi(1/\sigma_\delta)] < 1$
 ($6\text{--}14\%$ suppression), which exceeds the $3\text{--}4\%$ fractional
 uncertainty on $b\sigma_8$ while remaining small compared to the uncertainties
@@ -669,26 +674,34 @@ posteriors; Table~\ref{tab:calib}):
   clipped fraction $1.4\%/15.3\%$) while scaling the forward amplitude in
   Eq.~\eqref{eq:marginal} by $c_{\rm Stein}(\sigma_\delta(\bm\theta))$ restores
   full five-parameter uniformity ($p_{\rm ECDF}\in[0.350, 0.780]$; $b\sigma_8$
-  bias drops from $-0.40\sigma$ to $+0.02\sigma$, $r_\sigma$ from $1.40$ to
-  $1.11$, 95\% coverage from $0.87$ to $0.95$, $p_{\rm ECDF}=0.440$;
+  bias drops from $-0.45\sigma$ to $+0.02\sigma$, $r_\sigma$ from $1.23$ to
+  $1.11$, 95\% coverage from $0.92$ to $0.95$, $p_{\rm ECDF}=0.440$;
   $11/100$ automatic NUTS fallbacks; Fig.~\ref{fig:sbc}, middle row).
 \end{itemize}
 Both arms confirm that the uncorrected $b\sigma_8$ failure is caused entirely by
 zero-truncation of the linear-Cox synthetic generator rather than a bug in the
 Slepian likelihood or sampler.
 
-On the $N_{\rm SBC}=200$ independent 2LPT mocks, $f\sigma_8$ shows a small mean
-shift ($+0.10\sigma$), $r_\sigma = 1.05$ ($95\%$ CI $[0.95, 1.15]$), and
-empirical coverage of $62\%/91\%$ ($p_{\rm ECDF}=0.002$, reflecting the power
-of $N=200$ simultaneous testing to detect a $\sim 6\%$ coverage deficit). For
-the remaining parameters, SBC identifies clear physical misspecification:
-unmodeled high-$k$ damping from the $R_{\rm bias}=6\,h^{-1}\mathrm{Mpc}$ bias
-filter, $\sigma_v=3.5\,h^{-1}\mathrm{Mpc}$ FoG, and BAO oscillations shifts the
+On the $N_{\rm SBC}=200$ independent 2LPT mocks ($55/200$ automatic NUTS
+fallbacks, $1/200$ uncertified), $f\sigma_8$ passes the simultaneous ECDF
+uniformity test ($p_{\rm ECDF}=0.060$) with a small mean shift ($+0.10\sigma$),
+$r_\sigma = 1.04$ ($95\%$ CI $[0.94, 1.13]$), and empirical coverage of
+$62\%/90\%$. Notably, under the curved GR-coupled prior roughly one quarter of
+realizations exhibit heavy IMH importance-weight tails ($\hat k > 0.7$);
+automatic NUTS fallback removes this tail under-coverage, and a random 30-mock
+NUTS audit across all five parameters confirms close agreement between the
+certified-IMH pipeline and two-chain NUTS (two-sample rank KS statistics
+$\mathrm{KS} \in [0.067, 0.100]$, $p_{\rm KS} \ge 0.999$, and mean posterior
+mean differences $|\mu_{\rm auto}-\mu_{\rm NUTS}|/\sigma_{\rm NUTS} \in
+[0.071, 0.100]$). For the remaining parameters, SBC identifies clear physical
+misspecification: unmodeled high-$k$ damping from the
+$R_{\rm bias}=6\,h^{-1}\mathrm{Mpc}$ bias filter,
+$\sigma_v=3.5\,h^{-1}\mathrm{Mpc}$ FoG, and BAO oscillations shifts the
 no-wiggle shape parameter downward ($\Omega_m$ bias $-0.69\sigma$, compensated
-by $\sigma_8$ at $+0.34\sigma$ along the constant-$f\sigma_8$ ridge), while
+by $\sigma_8$ at $+0.35\sigma$ along the constant-$f\sigma_8$ ridge), while
 quadratic bias $b_2=0.5$ pushes the large-scale effective bias above bare $b_1$
-($+1.05\sigma$ in $b_1\sigma_8$). Across all three cosmological parameters,
-$r_\sigma$ stays near unity ($1.09, 1.03, 1.05$), indicating that the main
+($+1.04\sigma$ in $b_1\sigma_8$). Across all three cosmological parameters,
+$r_\sigma$ stays near unity ($1.08, 1.02, 1.04$), indicating that the main
 effect of the missing small-scale physics is a mean shift rather than
 underestimated posterior variance.
 
@@ -929,6 +942,54 @@ the three disjoint volumes by inverse-variance weighting yields:
   $b = 2.22 \pm 0.40$.
 \end{itemize}
 
+\subsection{Computational cost and scaling}\label{sec:scaling}
+
+Figure~\ref{fig:scaling} quantifies the wall-clock time and memory scaling of
+the pipeline on an NVIDIA T4 GPU (Exp.~6, JAX~0.11.1) across both random
+catalog size $N_r$ and maximum wavenumber $k_{\max}$.
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figs/fig_scaling.pdf}
+  \caption{\label{fig:scaling}Measured computational scaling on an NVIDIA T4 GPU
+  (Exp.~6): (a) random second-moment accumulation time versus $N_r$ at fixed
+  $k_{\max}=0.070\,h\,\mathrm{Mpc}^{-1}$ ($M=1622$), contrasting unbinned
+  \texttt{U-rad} ($\propto N_r^{0.98}$) with $12\,h^{-1}\mathrm{Mpc}$ CIC
+  \texttt{M-rad}; (b) stage wall-clock times versus $k_{\max}\in[0.050,0.100]\,h\,\mathrm{Mpc}^{-1}$
+  ($N_r=1.84\times 10^5$, $M=592\text{--}4717$, $K=160\text{--}1327$); (c)
+  median single-step marginal log-likelihood and gradient evaluation times
+  versus Slepian dimension $K$, together with the asymptotic $\mathcal O(K^3)$
+  extrapolation to $k_{\max}=0.20\,h\,\mathrm{Mpc}^{-1}$ ($K\approx 10{,}600$,
+  $2.1\,\mathrm{s}$/step).}
+\end{figure*}
+
+At fixed $k_{\max}=0.070\,h\,\mathrm{Mpc}^{-1}$ ($M=1622$), unbinned
+\texttt{U-rad} moment accumulation scales linearly as $N_r^{0.98}$
+($15.6\,\mathrm{s}$ at $N_r=5\times 10^4$ to $582.1\,\mathrm{s}$ at
+$N_r=2\times 10^6$) with constant chunked peak Python memory
+($976\,\mathrm{MB}$). By contrast, \texttt{M-rad} ($12\,h^{-1}\mathrm{Mpc}$
+CIC) remains nearly flat ($29.7\text{--}33.3\,\mathrm{s}$) as occupied cells
+saturate ($9.8\times 10^4 \to 1.12\times 10^5$), giving a $17.7\times$ speedup
+over \texttt{U-rad} at $N_r=2\times 10^6$ (with crossover near
+$N_r \approx 10^5$). Scanning $k_{\max} \in [0.050, 0.100]\,h\,\mathrm{Mpc}^{-1}$
+($M: 592 \to 4717$, $K: 160 \to 1327$, $N_r=1.84\times 10^5$), dense moment
+accumulation grows as $M^{1.67}$ ($11.1\,\mathrm{s} \to 359.5\,\mathrm{s}$;
+storage $32\,\mathrm{MB} \to 2.04\,\mathrm{GB}$), Slepian eigendecomposition
+from $0.16\,\mathrm{s}$ to $13.2\,\mathrm{s}$, and Chebyshev-16 precomputation
+from $3.08\,\mathrm{s}$ to $28.9\,\mathrm{s}$ ($4.7\,\mathrm{MB} \to
+322\,\mathrm{MB}$). Once precomputed, posterior evaluation is fast throughout
+the linear regime: single marginal log-likelihood calls take
+$0.50\text{--}4.16\,\mathrm{ms}$ (empirical slope $K^{1.02}$ while GPU cores
+remain under-saturated; gradients $1.01\text{--}11.08\,\mathrm{ms}$, slope
+$K^{1.08}$), giving full IMH runs in $3.9\text{--}7.0\,\mathrm{s}$ and
+single-chain NUTS in $11.2\text{--}56.1\,\mathrm{s}$. Extrapolating to
+nonlinear scales ($k_{\max}=0.20\,h\,\mathrm{Mpc}^{-1}$ on the same box:
+$M \approx 37{,}700$, $K \approx 10{,}600$) yields $127\,\mathrm{GB}$ for dense
+moment matrices, $20.2\,\mathrm{GB}$ for Chebyshev-16 Gram blocks, and
+$2.1\,\mathrm{s}$ per $\mathcal O(K^3)$ Cholesky evaluation, quantitatively
+defining the practical ceiling of the dense formulation at
+$k_{\max} \lesssim 0.10\,h\,\mathrm{Mpc}^{-1}$.
+
 % ---------------------------------------------------------------------
 \section{Limitations, Scaling, and Discussion}\label{sec:discussion}
 % ---------------------------------------------------------------------
@@ -950,24 +1011,25 @@ controlled experiments clarify both what works and where the model breaks down:
   accumulation scales as $\mathcal O(N_g M)$ for linear galaxy vectors and
   $\mathcal O(N_r M^2)$ for random second-moment matrices, while each
   marginal-likelihood Cholesky factorization scales as $\mathcal O(K^3)$ (with
-  $M, K \propto k_{\max}^3 V_e$). Increasing $k_{\max}$ from $0.070$ to
-  $0.20\,h\,\mathrm{Mpc}^{-1}$ on the same box would multiply $M$ by
-  $\sim 23\times$ and $K^3$ by $\sim 10^4\times$, making the dense formulation
-  prohibitive at nonlinear wavenumbers without low-rank/Woodbury Slepian
-  approximations, stochastic trace estimators, or hybrid radial-LOS FFT
-  operators.
+  $M, K \propto k_{\max}^3 V_e$). As quantified in Sec.~\ref{sec:scaling} and
+  Fig.~\ref{fig:scaling}, pushing $k_{\max}$ to $0.20\,h\,\mathrm{Mpc}^{-1}$ on
+  the same box ($M\approx 37{,}700$, $K\approx 10{,}600$) would require
+  $\sim 127\,\mathrm{GB}$ for dense moment matrices and $\sim 2.1\,\mathrm{s}$
+  per Cholesky step, making the dense formulation prohibitive at nonlinear
+  wavenumbers without low-rank/Woodbury Slepian approximations, stochastic
+  trace estimators, or hybrid radial-LOS FFT operators.
   \item \emph{Linear scale cutoff and physical misspecification:} omitting
   nonlinear gravity, $b_2$, BAO wiggles, and fingers of God restricts the
   baseline analysis to $k_{\rm fit} \approx 0.055\,h\,\mathrm{Mpc}^{-1}$, which
   limits DESI precision relative to full-shape analyses reaching
   $k \approx 0.20\,h\,\mathrm{Mpc}^{-1}$~\cite{DESI2024_V,DESI2024_FullShape}.
-  While $f\sigma_8$ has small bias ($+0.10\sigma$ in SBC, $+0.09\sigma$ on
-  $N=60$ fiducial mocks) and $r_\sigma = 0.96\text{--}1.05$, SBC reveals
-  $-0.69\sigma$ shape bias in $\Omega_m$ from unmodeled small-scale damping and
-  upward bias renormalization in bare $b_1\sigma_8$ from $b_2$. Including BAO
-  wiggles in $P_{L,1}(k;\Omega_m)$ and a radial FoG damping factor inside the
-  Chebyshev Gram precomputation requires no change to the Slepian
-  marginalization.
+  While $f\sigma_8$ passes 2LPT SBC ($p_{\rm ECDF}=0.060$) with small bias
+  ($+0.10\sigma$ in SBC, $+0.09\sigma$ on $N=60$ fiducial mocks) and
+  $r_\sigma = 0.96\text{--}1.04$, SBC reveals $-0.69\sigma$ shape bias in
+  $\Omega_m$ from unmodeled small-scale damping and upward bias renormalization
+  in bare $b_1\sigma_8$ from $b_2$. Including BAO wiggles in
+  $P_{L,1}(k;\Omega_m)$ and a radial FoG damping factor inside the Chebyshev
+  Gram precomputation requires no change to the Slepian marginalization.
   \item \emph{DESI systematic caveats (RIC, joint likelihood, and mocks):}
   three caveats apply to the DESI DR1 demonstration currently reported in
   Table~\ref{tab:desi}. First, while we validated the rank-$B$ radial integral
@@ -993,9 +1055,10 @@ controlled experiments clarify both what works and where the model breaks down:
   offset of $0.43\sigma$ in $\Omega_m$, equipping our Protocol~v2 ensembles
   with per-posterior PSIS-$\hat k$ diagnostics~\cite{Vehtari2024} and automatic
   NUTS fallback ($\hat k > 0.7$ or $\mathrm{ESS}_{\rm IS} < 50$) certified
-  $100\%$ of posteriors across Exp.~2 ($N=60\times 6$), Exp.~3b ($N=200$), and
-  Exp.~5a ($N=90$) with zero uncertified runs, while DESI DR1 continues to use
-  four-chain NUTS exclusively.
+  $99.9\%$ of posteriors across Exp.~2 ($N=360$), Exp.~3 ($N=300$), Exp.~3b
+  ($N=200$), and Exp.~5a ($N=90$; only $1/950$ uncertified), corroborated by
+  the 30-mock random NUTS rank audit ($\mathrm{KS}\le 0.10$, $p_{\rm KS}\ge 0.999$),
+  while DESI DR1 uses four-chain NUTS exclusively.
   \item \emph{Alcock--Paczynski geometry and velocity coverage:} comoving
   distances are evaluated in a fixed fiducial cosmology, so Alcock--Paczynski
   distortions are not separated dynamically. For peculiar-velocity
@@ -1039,11 +1102,12 @@ cross-check from three to one catalog per forward model) and commit
 \texttt{7866aef} (slicing the $3\times 3$ $(\Omega_m,\sigma_8,b)$ block of the
 $5\times 5$ GR covariance matrix when computing the inter-patch $\chi^2$ in
 Exp.~5). A subsequent validation expansion (Protocol~v2, tag
-\texttt{protocol-v2} and commit \texttt{b4772ea}) added per-posterior
-PSIS-$\hat k$ certification with automatic NUTS fallback, paired bootstrap and
-Wilcoxon--Holm testing on $N=60$ fiducial mocks (Exp.~2), the two-arm
-zero-truncation SBC suite (Exp.~3b), and rank-$B$ RIC validation on
-shuffled-random mocks (Exp.~5a).
+\texttt{protocol-v2} and commits \texttt{b4772ea}--\texttt{0ec71c1}) added
+per-posterior PSIS-$\hat k$ certification with automatic NUTS fallback, paired
+bootstrap and Wilcoxon--Holm testing on $N=60$ fiducial mocks (Exp.~2),
+certified SBC with a 30-mock NUTS audit (Exp.~3), the two-arm zero-truncation
+SBC suite (Exp.~3b), rank-$B$ RIC validation on shuffled-random mocks (Exp.~5a),
+and GPU computational scaling benchmarks (Exp.~6).
 
 \paragraph*{Data and code availability.}
 All analysis code, unit tests, saved experimental outputs, and figure scripts

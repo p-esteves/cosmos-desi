@@ -1,0 +1,172 @@
+{
+  "backend": "gpu",
+  "devices": [
+    "cuda:0",
+    "cuda:1"
+  ],
+  "platform": "Linux-6.18.55+-x86_64-with-glibc2.39",
+  "fast": false,
+  "nr_sweep": [
+    {
+      "N_r": 50000,
+      "M": 1622,
+      "k_max": 0.07,
+      "n_mesh_cells": 97969,
+      "t_accum_urad_s": 15.644393001999987,
+      "t_accum_mrad_s": 29.68456657600001,
+      "peak_py_mem_urad_mb": 976.0870323181152
+    },
+    {
+      "N_r": 184000,
+      "M": 1622,
+      "k_max": 0.07,
+      "n_mesh_cells": 106489,
+      "t_accum_urad_s": 55.31371309399998,
+      "t_accum_mrad_s": 32.08365015999999,
+      "peak_py_mem_urad_mb": 976.086986541748
+    },
+    {
+      "N_r": 500000,
+      "M": 1622,
+      "k_max": 0.07,
+      "n_mesh_cells": 109309,
+      "t_accum_urad_s": 148.725460662,
+      "t_accum_mrad_s": 32.93322594900002,
+      "peak_py_mem_urad_mb": 976.086986541748
+    },
+    {
+      "N_r": 1000000,
+      "M": 1622,
+      "k_max": 0.07,
+      "n_mesh_cells": 110643,
+      "t_accum_urad_s": 294.722680502,
+      "t_accum_mrad_s": 33.27059145800001,
+      "peak_py_mem_urad_mb": 976.086986541748
+    },
+    {
+      "N_r": 2000000,
+      "M": 1622,
+      "k_max": 0.07,
+      "n_mesh_cells": 111606,
+      "t_accum_urad_s": 582.0819566210001,
+      "t_accum_mrad_s": 32.83807760700006,
+      "peak_py_mem_urad_mb": 976.086986541748
+    }
+  ],
+  "kmax_sweep": [
+    {
+      "k_max": 0.05,
+      "k_fit": 0.03900000000000001,
+      "M": 592,
+      "K": 160,
+      "N_r": 184000,
+      "t_moments_s": 11.068717775000096,
+      "t_slepian_s": 0.15533186900006513,
+      "t_cheb_s": 3.078740714000105,
+      "t_ll_ms": 0.49584650002998387,
+      "t_grad_ms": 1.0102669999696445,
+      "t_imh_s": 3.8989855289999014,
+      "t_nuts_1chain_s": 11.172199153000065,
+      "mem_moments_mb": 32.0859375,
+      "mem_cheb_mb": 4.6875,
+      "psis_khat": 4.258927265845571
+    },
+    {
+      "k_max": 0.06,
+      "k_fit": 0.0468,
+      "M": 1029,
+      "K": 283,
+      "N_r": 184000,
+      "t_moments_s": 27.546233183999902,
+      "t_slepian_s": 0.43226896700002726,
+      "t_cheb_s": 1.6119770060001883,
+      "t_ll_ms": 0.7717805000311273,
+      "t_grad_ms": 1.7947619999176823,
+      "t_imh_s": 3.952820524999879,
+      "t_nuts_1chain_s": 9.360345824999968,
+      "mem_moments_mb": 96.93978881835938,
+      "mem_cheb_mb": 14.66473388671875,
+      "psis_khat": 6.0071781749256
+    },
+    {
+      "k_max": 0.07,
+      "k_fit": 0.05460000000000001,
+      "M": 1620,
+      "K": 443,
+      "N_r": 184000,
+      "t_moments_s": 56.45782473999998,
+      "t_slepian_s": 1.1251211250000779,
+      "t_cheb_s": 2.729288269000108,
+      "t_ll_ms": 1.3375114999689686,
+      "t_grad_ms": 3.0969880000384364,
+      "t_imh_s": 4.204239247000032,
+      "t_nuts_1chain_s": 12.38532457700012,
+      "mem_moments_mb": 240.27099609375,
+      "mem_cheb_mb": 35.93426513671875,
+      "psis_khat": 6.676504215013717
+    },
+    {
+      "k_max": 0.085,
+      "k_fit": 0.06630000000000001,
+      "M": 2907,
+      "K": 798,
+      "N_r": 184000,
+      "t_moments_s": 152.6981782350001,
+      "t_slepian_s": 4.133283831999961,
+      "t_cheb_s": 8.290008218000139,
+      "t_ll_ms": 2.427393500056496,
+      "t_grad_ms": 4.473537500075508,
+      "t_imh_s": 4.8615961319999315,
+      "t_nuts_1chain_s": 22.155877148999934,
+      "mem_moments_mb": 773.6800231933594,
+      "mem_cheb_mb": 116.602294921875,
+      "psis_khat": 9.13464668428212
+    },
+    {
+      "k_max": 0.1,
+      "k_fit": 0.07800000000000001,
+      "M": 4717,
+      "K": 1327,
+      "N_r": 184000,
+      "t_moments_s": 359.4711716119998,
+      "t_slepian_s": 13.202923681000357,
+      "t_cheb_s": 28.909662429000036,
+      "t_ll_ms": 4.161809000152061,
+      "t_grad_ms": 11.083541500056526,
+      "t_imh_s": 7.001109494000048,
+      "t_nuts_1chain_s": 56.062913858999764,
+      "mem_moments_mb": 2037.0564880371094,
+      "mem_cheb_mb": 322.43572998046875,
+      "psis_khat": 12.565930879727151
+    }
+  ],
+  "power_law_fits": {
+    "t_accum_vs_Nr": {
+      "slope": 0.9814035149398256,
+      "intercept": -7.874742060437602
+    },
+    "t_moments_vs_M": {
+      "slope": 1.6716677904776467,
+      "intercept": -8.285114871230661
+    },
+    "t_ll_vs_K": {
+      "slope": 1.0239204365923285,
+      "intercept": -5.955597249490802
+    },
+    "t_grad_vs_K": {
+      "slope": 1.0803443405700892,
+      "intercept": -5.504668410061527
+    }
+  },
+  "extrapolation_kmax_020": {
+    "k_max": 0.2,
+    "M_est": 37736,
+    "K_est": 10616,
+    "mem_moments_gb": 127.31603050231934,
+    "mem_cheb_gb": 20.152233123779297,
+    "t_ll_fitted_ms": 34.33844548853453,
+    "t_ll_cubic_ms": 2130.8462080778554,
+    "note": "Exact dense O(K^3) Slepian Cholesky and O(M^2) dense moment accumulation become prohibitive by k_max = 0.20 h/Mpc (tens of GB for dense matrices and multi-second Cholesky steps); scaling to nonlinear wavenumbers requires low-rank/Woodbury Slepian approximations, stochastic trace estimators, or hybrid radial-LOS FFT operators."
+  },
+  "seconds": 2097.888393163681
+}
