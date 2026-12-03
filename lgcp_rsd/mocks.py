@@ -258,6 +258,7 @@ def build_desi_footprint_model(ran_ra, ran_dec, ran_pos, ran_w, patch_spec, gal_
 
     h_ang, _, _ = np.histogram2d(ran_ra, np.sin(np.deg2rad(ran_dec)), bins=[ra_edges, sin_edges])
     ang_mask = h_ang > 0
+    p_ang = h_ang / max(float(np.max(h_ang)), 1.0)
 
     r_ran = np.linalg.norm(ran_pos, axis=1)
     r_min, r_max = float(r_ran.min()), float(r_ran.max())
@@ -285,6 +286,7 @@ def build_desi_footprint_model(ran_ra, ran_dec, ran_pos, ran_w, patch_spec, gal_
         "ra_edges": ra_edges,
         "sin_edges": sin_edges,
         "ang_mask": ang_mask,
+        "p_ang": p_ang,
         "r_min": r_min,
         "r_max": r_max,
         "r_cen": r_cen,
@@ -367,9 +369,12 @@ def make_desi_patch_mock(cfg, fp_model, rng, n_gal_target=None, shuffle_randoms=
         ib = np.searchsorted(fp_model["sin_edges"], sin_dec_s[idx_keep], side="right") - 1
         ia = np.clip(ia, 0, fp_model["ang_mask"].shape[0] - 1)
         ib = np.clip(ib, 0, fp_model["ang_mask"].shape[1] - 1)
-        in_ang = fp_model["ang_mask"][ia, ib]
-        sel_p = np.interp(rx[idx_keep], fp_model["r_cen"], fp_model["p_sel"], left=0.0, right=0.0)
-        keep_sub = in_ang & (rng.uniform(size=len(idx_keep)) < sel_p)
+        p_ang = fp_model["p_ang"][ia, ib]
+        sel_p = np.interp(
+            rx[idx_keep], fp_model["r_cen"], fp_model["p_sel"],
+            left=float(fp_model["p_sel"][0]), right=float(fp_model["p_sel"][-1]),
+        )
+        keep_sub = rng.uniform(size=len(idx_keep)) < (p_ang * sel_p)
         idx_keep = idx_keep[keep_sub]
 
     gal_pos = sg[idx_keep]

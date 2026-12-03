@@ -1026,7 +1026,7 @@ def run_exp5_desi_mocks(outdir, fast=False, n_desi_mocks=None, n_ric_shells=12, 
         N=96,
         L=1280.0,
         om=0.315, s8=0.811, z=0.509, b1=2.0, b2=0.5,
-        nbar=5.5e-4, R_bias=6.0, sigma_fog=3.5, use_wiggle=True,
+        nbar=1.5e-3, R_bias=6.0, sigma_fog=3.5, use_wiggle=True,
     )
 
     out_patches = {}
