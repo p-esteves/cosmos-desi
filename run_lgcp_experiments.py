@@ -24,12 +24,16 @@ Experiments
 """
 
 import argparse
+import gc
 import json
+import os
 import pickle
 import subprocess
 import sys
 import time
 from pathlib import Path
+
+os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
 
 import jax
 import jax.numpy as jnp
@@ -768,6 +772,8 @@ def _run_sbc_suite(
                     "clip_fracs": clip_fracs,
                 }, outdir, ckpt_tag)
         if (i + 1) % 25 == 0 or (i + 1) == n_sbc:
+            gc.collect()
+            jax.clear_caches()
             print(f"[exp3:{mode}] {i + 1}/{n_sbc} done ({time.time() - t0:.1f}s)", flush=True)
 
     ens = _summarize_ensemble(draws_list, truths, return_per_mock=False)
@@ -1092,6 +1098,8 @@ def run_exp5_desi_mocks(outdir, fast=False, n_desi_mocks=None, n_ric_shells=12, 
                 if resume:
                     _save_ckpt({"next_j": j + 1, "Y_b1": Y_b1, "draws_u": draws_u, "truths": truths}, outdir, ckpt_tag)
                 print(f"[exp5_mocks:{name}] {j + 1}/{n_mk} done ({time.time() - t0:.1f}s)", flush=True)
+                gc.collect()
+                jax.clear_caches()
 
         valid_y = np.all(np.isfinite(Y_b1), axis=1)
         Y_valid = Y_b1[valid_y]
