@@ -350,8 +350,9 @@ To eliminate the $\mathcal O(K^2 M)$ matrix product from every likelihood
 evaluation, we precompute the $K\times K$ Gram blocks $\mathsf G_{DD}(\Omega_m),
 \mathsf G_{DE}(\Omega_m), \mathsf G_{EE}(\Omega_m)$ once at 16
 Chebyshev--Lobatto nodes across $\Omega_m \in [0.10, 0.60]$, which reproduces
-Eq.~\eqref{eq:marginal} to $<10^{-4}$ in log-likelihood and $<10^{-6}$ in
-gradient while cutting Cholesky evaluation cost by $3.7\times$. For the DESI
+Eq.~\eqref{eq:marginal} to $<10^{-4}$ relative accuracy in \texttt{float32}
+($<10^{-6}$ in \texttt{float64}) while cutting per-step likelihood evaluation
+cost by $3.7\times$. For the DESI
 DR1 sub-volumes we sample $p(\bm\theta\mid\bm z)$ using four chains of the
 No-U-Turn Sampler (NUTS)~\cite{Hoffman2014} in NumPyro~\cite{Phan2019},
 checking split-$\hat R$, effective sample size (ESS), and divergences. For the mock ensembles (several hundred posteriors) we use a
@@ -530,7 +531,7 @@ $0.06\sigma$ in every parameter ($\Omega_m = 0.482 \pm 0.086$,
 $b\sigma_8 = 1.671 \pm 0.207$, $f\sigma_8 = 0.732 \pm 0.259$ for IMH versus
 $0.485 \pm 0.080$, $1.668 \pm 0.196$, $0.747 \pm 0.269$ for NUTS). On the LGCP
 reference catalog the agreement is weaker: IMH posterior means are lower by
-$0.43\sigma$ in $\Omega_m$, $0.34\sigma$ in $b\sigma_8$, and $0.15\sigma$ in
+$0.44\sigma$ in $\Omega_m$, $0.34\sigma$ in $b\sigma_8$, and $0.15\sigma$ in
 $f\sigma_8$, with widths matching to within $7\%$. Because these differences
 exceed the Monte Carlo error of either sampler, we attribute them to the
 independence proposal under-covering the curved $(\Omega_m, b\sigma_8)$
@@ -662,9 +663,11 @@ $18.1\%$). By Stein's lemma~\cite{Stein1981}, truncating the linear Gaussian
 intensity at zero, $\lambda \propto \max(1+\delta,0)$, in the high-amplitude
 corners of the SBC prior attenuates the effective linear amplitude by
 $c_{\rm Stein}(\sigma_\delta) = \Phi(1/\sigma_\delta)/[\Phi(1/\sigma_\delta)+\sigma_\delta\phi(1/\sigma_\delta)] < 1$
-($6\text{--}14\%$ suppression), which exceeds the $3\text{--}4\%$ fractional
-uncertainty on $b\sigma_8$ while remaining small compared to the uncertainties
-on $\Omega_m$, $\sigma_8$, and $f\sigma_8$.
+($1.5\%$ suppression at the median $\sigma_\delta^{\rm med}=0.448$, rising to
+$8\text{--}25\%$ across the high-amplitude tail $\sigma_\delta\in[0.65,1.07]$),
+which is comparable to or exceeds the $\sim 10\%$ fractional uncertainty on
+$b\sigma_8$ while remaining smaller relative to the $14\text{--}18\%$
+fractional uncertainties on $\Omega_m$, $\sigma_8$, $b_1$, and $f\sigma_8$.
 
 To test this mechanism directly rather than leaving it as a post-hoc
 explanation, we executed a two-arm linear-Cox SBC experiment ($N_{\rm SBC}=100$
@@ -883,8 +886,8 @@ $[-9.6\%, +2.7\%]$, $p_{\rm Wil}=0.280$), and $B=15$ gives consistent
 performance ($\mathrm{bias}/\sigma = +0.04 \pm 0.19$, $r_\sigma =
 1.03\,[0.74,1.28]$, $63\%/97\%$ coverage, $\mathrm{CRPS}=0.1247$,
 $\mathrm{LogS}=+0.055$) while also lowering the $b_{\rm eff}\sigma_8$ shift
-from $+0.93\sigma$ ($B=1$) to $+0.81\sigma$ ($B=10\text{--}15$). This motivates
-adopting $B=12$ equal-weight radial shells on DESI DR1.
+from $+0.93\sigma$ ($B=1$) to $+0.81\text{--}0.82\sigma$ ($B=10\text{--}15$).
+This motivates adopting $B=12$ equal-weight radial shells on DESI DR1.
 
 To test the pipeline on realistic survey masks and generate empirical
 \texttt{B1-Hartlap} covariances for DESI, we next ran $N=24$ DESI-geometry 2LPT
@@ -910,18 +913,19 @@ small transverse ($\mu\approx 0$) excess enters the mocks: $b_{\rm eff}\sigma_8$
 shifts upward by $+0.90\text{--}1.30\sigma$ (largest in \texttt{NGC-Mid}, which
 has the lowest occupancy $f_{\rm occ}=0.428$) and $f\sigma_8$ shifts mildly
 downward by $-0.39\text{--}0.51\sigma$ ($-0.077$ to $-0.080$,
-$\mathrm{SE}\approx 0.19\sigma$). This binning mismatch is absent on the real
-DESI catalog, where galaxies and randoms share the identical angular mask.
+$\mathrm{SE}=0.18\text{--}0.23\sigma$). This binning mismatch is absent on the
+real DESI catalog, where galaxies and randoms share the identical angular mask.
 Across the $p=12$ multipole bins, the 24 DESI-geometry mocks per patch yield a
 Hartlap factor of $\alpha_H = (24 - 12 - 2)/(24 - 1) = 0.435$ for
 \texttt{B1-Hartlap}.
 
-Following protocol freeze, we analyzed the three spatially disjoint DESI DR1
-LRG1 NGC sub-volumes~\cite{DESI2024_II,DESI_DR1} ($0.40 \le z \le 0.60$,
-$129{,}970$ galaxies and $838{,}267$ randoms in total, with
-$N_r/N_g \in [6.07, 6.84]$ and quadratic-weight $w^2$ shot-noise covariance)
-using $B=12$ RIC as our primary specification, alongside the legacy $B=1$
-specification for direct sensitivity comparison. Rather than combining patches
+Using the sub-volumes, scale cuts, and priors frozen prior to unblinding
+(commit \texttt{f28a557}; Appendix~\ref{app:protocol}), we analyze the three
+spatially disjoint DESI DR1 LRG1 NGC sub-volumes~\cite{DESI2024_II,DESI_DR1}
+($0.40 \le z \le 0.60$, $129{,}970$ galaxies and $838{,}267$ randoms in total,
+with $N_r/N_g \in [6.07, 6.84]$ and quadratic-weight $w^2$ shot-noise
+covariance) under the Protocol~v2 $B=12$ RIC specification, alongside the
+original pre-unblinding $B=1$ specification for full sensitivity transparency. Rather than combining patches
 only by Gaussian inverse-variance weighting (IVW), we sample the exact
 single-prior joint posterior $\log p(\bm\theta\mid\{\bm y_p\}) = \sum_{p=1}^3
 \log\mathcal L_p(\bm\theta) + \log\pi(\bm\theta)$ directly with four-chain
@@ -1052,7 +1056,7 @@ over \texttt{U-rad} at $N_r=2\times 10^6$ (with crossover near
 $N_r \approx 10^5$). Scanning $k_{\max} \in [0.050, 0.100]\,h\,\mathrm{Mpc}^{-1}$
 ($M: 592 \to 4717$, $K: 160 \to 1327$, $N_r=1.84\times 10^5$), dense moment
 accumulation grows as $M^{1.67}$ ($11.1\,\mathrm{s} \to 359.5\,\mathrm{s}$;
-storage $32\,\mathrm{MB} \to 2.04\,\mathrm{GB}$), Slepian eigendecomposition
+storage $32\,\mathrm{MB} \to 1.99\,\mathrm{GB}$), Slepian eigendecomposition
 from $0.16\,\mathrm{s}$ to $13.2\,\mathrm{s}$, and Chebyshev-16 precomputation
 from $3.08\,\mathrm{s}$ to $28.9\,\mathrm{s}$ ($4.7\,\mathrm{MB} \to
 322\,\mathrm{MB}$). Once precomputed, posterior evaluation is fast throughout
@@ -1060,7 +1064,8 @@ the linear regime: single marginal log-likelihood calls take
 $0.50\text{--}4.16\,\mathrm{ms}$ (empirical slope $K^{1.02}$ while GPU cores
 remain under-saturated; gradients $1.01\text{--}11.08\,\mathrm{ms}$, slope
 $K^{1.08}$), giving full IMH runs in $3.9\text{--}7.0\,\mathrm{s}$ and
-single-chain NUTS in $11.2\text{--}56.1\,\mathrm{s}$. Extrapolating to
+single-chain NUTS in $9.4\text{--}56.1\,\mathrm{s}$ ($11.2\,\mathrm{s}$ at
+$k_{\max}=0.05$ to $56.1\,\mathrm{s}$ at $0.10\,h\,\mathrm{Mpc}^{-1}$). Extrapolating to
 nonlinear scales ($k_{\max}=0.20\,h\,\mathrm{Mpc}^{-1}$ on the same box:
 $M \approx 37{,}700$, $K \approx 10{,}600$) yields $127\,\mathrm{GB}$ for dense
 moment matrices, $20.2\,\mathrm{GB}$ for Chebyshev-16 Gram blocks, and
@@ -1138,7 +1143,7 @@ controlled experiments clarify both what works and where the model breaks down:
   fixed truth (Exp.~1), whereas matched-prior SBC (Exp.~3 and the two-arm
   truncation test) verifies global calibration averaged over the prior.
   Although the single-realization LGCP cross-check in Exp.~1 showed an IMH--NUTS
-  offset of $0.43\sigma$ in $\Omega_m$, equipping our Protocol~v2 ensembles
+  offset of $0.44\sigma$ in $\Omega_m$, equipping our Protocol~v2 ensembles
   with per-posterior PSIS-$\hat k$ diagnostics~\cite{Vehtari2024} and automatic
   NUTS fallback ($\hat k > 0.7$ or $\mathrm{ESS}_{\rm IS} < 50$) certified
   $1021/1022$ ($99.9\%$) of unique mock posteriors across Exp.~2 ($N=360$),
@@ -1373,10 +1378,10 @@ M.~Crocce, S.~Pueblas, and R.~Scoccimarro, Mon. Not. R. Astron. Soc. \textbf{373
 C.~M.~Stein, Ann. Stat. \textbf{9}, 1135 (1981).
 
 \bibitem{DESI2024_II}
-DESI Collaboration, arXiv:2411.12020 (2024).
+DESI Collaboration, J. Cosmol. Astropart. Phys. \textbf{07}, 017 (2025), arXiv:2411.12020.
 
 \bibitem{DESI_DR1}
-DESI Collaboration, arXiv:2503.14745 (2025).
+DESI Collaboration, Astron. J. \textbf{171}, 285 (2026), arXiv:2503.14745.
 
 \end{thebibliography}
 

@@ -41,9 +41,9 @@ All outputs are stored in [`outputs/lgcp_rsd/`](outputs/lgcp_rsd/) and plotted i
 | Linear-Cox baseline ($N=100$) | $f\sigma_8$ | $+0.00$ | $1.00$ | $70\% / 97\%$ | $0.947$ |
 | Linear-Cox baseline ($N=100$) | $b\sigma_8$ | $-0.45$ | $1.23$ | $64\% / 92\%$ | $0.002$ |
 | Arm A: low-var.\ prior ($N=100$) | all 5 params | $+0.00\text{--}+0.13$ | $0.98\text{--}1.12$ | $61\text{--}79\% / 92\text{--}97\%$ | $0.266\text{--}0.933$ |
-| Arm B: full prior + Stein corr.\ ($N=100$) | all 5 params | $+0.02\text{--}+0.10$ | $0.98\text{--}1.09$ | $61\text{--}69\% / 93\text{--}96\%$ | $0.350\text{--}0.780$ |
+| Arm B: full prior + Stein corr.\ ($N=100$) | all 5 params | $-0.03\text{--}+0.10$ | $1.00\text{--}1.11$ | $61\text{--}67\% / 94\text{--}96\%$ | $0.350\text{--}0.780$ |
 | 2LPT+$b_2$+BAO+FoG ($N=200$) | $f\sigma_8$ | $+0.10$ | $1.04$ | $62\% / 90\%$ | **$0.059$** |
-| 2LPT+$b_2$+BAO+FoG ($N=200$) | $\Omega_m$ | $-0.69$ | $1.07$ | $52\% / 85\%$ | $<0.001$ |
+| 2LPT+$b_2$+BAO+FoG ($N=200$) | $\Omega_m$ | $-0.69$ | $1.08$ | $56\% / 88\%$ | $<0.001$ |
 
 * **30-mock random NUTS rank audit on 2LPT SBC:** $\mathrm{KS} \in [0.067, 0.100]$, $p_{\rm KS} \ge 0.999$ across all five parameters.
 
@@ -70,7 +70,7 @@ All outputs are stored in [`outputs/lgcp_rsd/`](outputs/lgcp_rsd/) and plotted i
 ### 5. GPU Scaling Benchmarks (`exp6_scaling.json`, NVIDIA T4)
 
 * $N_r$ sweep ($M=1622$): `U-rad` scales as $N_r^{0.98}$ ($15.6\text{--}582.1\,\mathrm{s}$, constant $976\,\mathrm{MB}$ peak chunked RAM) vs.\ flat `M-rad` CIC ($29.7\text{--}33.3\,\mathrm{s}$, $17.7\times$ faster at $N_r=2\times 10^6$).
-* $k_{\max}\in[0.050, 0.100]\,h\,\mathrm{Mpc}^{-1}$ ($M: 592\to 4717$, $K: 160\to 1327$): moments scale as $M^{1.67}$, single `ll` $0.50\text{--}4.16\,\mathrm{ms}$ ($K^{1.02}$), `IMH` $3.9\text{--}7.0\,\mathrm{s}$, 1-chain `NUTS` $11.2\text{--}56.1\,\mathrm{s}$. Extrapolation to $k_{\max}=0.20\,h\,\mathrm{Mpc}^{-1}$ ($M\approx 37{,}700$, $K\approx 10{,}600$) yields $127\,\mathrm{GB}$ dense moments and $2.1\,\mathrm{s}$ per $\mathcal O(K^3)$ Cholesky step.
+* $k_{\max}\in[0.050, 0.100]\,h\,\mathrm{Mpc}^{-1}$ ($M: 592\to 4717$, $K: 160\to 1327$): moments scale as $M^{1.67}$, single `ll` $0.50\text{--}4.16\,\mathrm{ms}$ ($K^{1.02}$), `IMH` $3.9\text{--}7.0\,\mathrm{s}$, 1-chain `NUTS` $9.4\text{--}56.1\,\mathrm{s}$. Extrapolation to $k_{\max}=0.20\,h\,\mathrm{Mpc}^{-1}$ ($M\approx 37{,}700$, $K\approx 10{,}600$) yields $127\,\mathrm{GB}$ dense moments and $2.1\,\mathrm{s}$ per $\mathcal O(K^3)$ Cholesky step.
 
 ---
 
