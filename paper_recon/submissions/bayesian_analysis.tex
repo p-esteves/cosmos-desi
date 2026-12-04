@@ -14,6 +14,16 @@
 \usepackage[numbers,sort&compress]{natbib}
 \usepackage[colorlinks=true,linkcolor=blue,citecolor=blue,urlcolor=blue]{hyperref}
 
+\renewcommand{\topfraction}{0.90}
+\renewcommand{\dbltopfraction}{0.88}
+\renewcommand{\bottomfraction}{0.80}
+\renewcommand{\textfraction}{0.08}
+\renewcommand{\floatpagefraction}{0.75}
+\renewcommand{\dblfloatpagefraction}{0.75}
+\setcounter{totalnumber}{4}
+\setcounter{topnumber}{2}
+\setcounter{dbltopnumber}{2}
+
 \newcommand{\rhat}{\hat{\bm r}}
 \newcommand{\vx}{\bm x}
 \newcommand{\vs}{\bm s}
@@ -31,33 +41,33 @@
 
 \begin{abstract}
 \noindent Field-level galaxy redshift analyses typically assign galaxies to a Cartesian
-mesh and encode survey masks and line-of-sight geometry on that grid. We
-present a linear field-level Bayesian model operating directly on unbinned
-galaxy and random point clouds. Evaluating an exact radial line-of-sight Kaiser
-operator (with the radial selection ``$\alpha$'' term and rank-$B$ radial
-integral constraint) on a band-limited Fourier basis yields analytic linear
-summary vectors, window-coupled covariances, and quadratic-weight ($w^2$) shot
-noise via Campbell's theorem. Projecting the second-order Gaussian
-log-Gaussian Cox process onto a $\mu^2$-stratified Slepian basis marginalizes
-all $2M$ latent modes analytically, removing hierarchical funnels and reducing
+mesh, encoding survey masks and line-of-sight geometry on that grid. We present
+a linear field-level Bayesian model operating directly on unbinned galaxy and
+random point clouds. Evaluating the exact radial line-of-sight Kaiser operator
+(with radial selection ``$\alpha$'' term and rank-$B$ radial integral
+constraint, RIC) on a band-limited Fourier basis yields analytic summary
+vectors, window-coupled covariances, and $w^2$ shot noise via Campbell's
+theorem. Projecting onto a $\mu^2$-stratified Slepian basis marginalizes all
+$2M$ latent modes analytically, removing hierarchical funnels and reducing
 inference to a three-dimensional posterior sampled with NUTS and
-PSIS-$\hat k$-certified independence Metropolis--Hastings (with automatic NUTS
-fallback), alongside conditional Wiener velocity reconstruction. On $N=60$
-independent 2LPT mocks with quadratic bias, BAO wiggles, fingers of God, and a
-masked $32^\circ$ cone, the unbinned radial posterior (\texttt{U-rad}) gives
-$f\sigma_8$ bias $+0.09\sigma$, $r_\sigma=0.96$ ($95\%$ CI $[0.72,1.16]$),
-$70\%/95\%$ coverage, and $\mathrm{CRPS}=0.119$, matching Hartlap-calibrated
-multipoles ($\mathrm{CRPS}=0.124$) without auxiliary mocks ($p_{\rm Holm}=0.41$
-versus plane-parallel). Certified SBC passes across all five parameters on
-linear-Cox catalogs under a low-variance prior ($p_{\rm ECDF}\in[0.27,0.93]$)
-or Stein's-lemma attenuation ($p_{\rm ECDF}\in[0.35,0.78]$), passes for
-$f\sigma_8$ on $200$ 2LPT mocks ($p_{\rm ECDF}=0.060$, 30-mock NUTS audit
-$p_{\rm KS}\ge 0.999$), and validates rank-10 RIC on shuffled-random mocks
-($f\sigma_8$ bias $-0.17\sigma\to-0.01\sigma$). Scaling benchmarks on T4 GPUs
-quantify $N_r^{0.98}$ unbinned versus flat CIC cost and dense limits toward
-$k_{\max}=0.20\,h\,\mathrm{Mpc}^{-1}$. On DESI DR1 LRG1 NGC ($129{,}970$
-galaxies), $f\sigma_8=0.503\pm 0.076$ under general relativity ($0.37\sigma$
-from Planck 2018).
+PSIS-$\hat k$-certified independence Metropolis--Hastings (with NUTS fallback),
+alongside conditional Wiener velocity reconstruction. On $N=60$ 2LPT mocks with
+quadratic bias, BAO wiggles, fingers of God, and a masked $32^\circ$ cone, the
+unbinned radial posterior (\texttt{U-rad}) gives $f\sigma_8$ bias
+$+0.09\sigma$, $r_\sigma=0.96$ ($95\%$ CI $[0.72,1.16]$), $70\%/95\%$ coverage,
+and $\mathrm{CRPS}=0.119$, matching Hartlap-calibrated multipoles
+($\mathrm{CRPS}=0.124$) without auxiliary mocks ($p_{\rm Holm}=0.41$ vs.\
+plane-parallel). Certified SBC passes all five parameters on linear-Cox
+catalogs under a low-variance prior ($p_{\rm ECDF}\in[0.27,0.93]$) or
+Stein's-lemma attenuation ($p_{\rm ECDF}\in[0.35,0.78]$), passes $f\sigma_8$ on
+$200$ 2LPT mocks ($p_{\rm ECDF}=0.059$, 30-mock NUTS audit
+$p_{\rm KS}\ge 0.999$), and validates rank-10 RIC ($f\sigma_8$ bias
+$-0.17\sigma\to-0.01\sigma$). T4 GPU benchmarks quantify $N_r^{0.98}$ unbinned
+vs.\ flat CIC scaling toward $k_{\max}=0.20\,h\,\mathrm{Mpc}^{-1}$. On DESI DR1
+LRG1 NGC ($129{,}970$ galaxies, $B=12$ RIC), single-prior joint NUTS across
+three disjoint patches yields $f\sigma_8=0.645\pm 0.144$ (free) and
+$0.573\pm 0.103$ under general relativity ($+0.95\sigma$ from Planck 2018;
+$0.522\pm 0.112$ at $B=1$).
 
 \medskip
 \noindent\textbf{Keywords:} Spatial point processes; Log-Gaussian Cox processes; Rao--Blackwellized marginal likelihood; Slepian basis; Simulation-based calibration; Hamiltonian Monte Carlo; Astrostatistics.
@@ -429,8 +439,8 @@ priors (summarized in Table~\ref{tab:variants}):
   IMH/NUTS pipeline in mock ensembles and four-chain NUTS on DESI DR1 under
   both (i) the analytic four-point Gaussian Wick covariance (\texttt{B1-Wick})
   and (ii) an empirical covariance from 40 independent auxiliary 2LPT mocks
-  with the Hartlap (2007) precision correction~\cite{Hartlap2007}
-  (\texttt{B1-Hartlap}).
+  (24 per patch for DESI-geometry mocks) with the Hartlap (2007) precision
+  correction~\cite{Hartlap2007} (\texttt{B1-Hartlap}).
   \item[(B2) Mesh FLI (\texttt{M-pp} and \texttt{M-rad})] The \emph{same} field-level model
   as Sec.~\ref{sec:model}, but with galaxies and randoms assigned onto a
   $12\,h^{-1}\mathrm{Mpc}$ mesh via cloud-in-cell (CIC) before evaluating
@@ -443,7 +453,7 @@ priors (summarized in Table~\ref{tab:variants}):
   \texttt{B3-FFT}), used only to benchmark point-estimate displacement accuracy.
 \end{description}
 
-\begin{table}[t]
+\begin{table}[tb]
 \centering\small
 \caption{\label{tab:variants}Summary of method labels used across the $2\times 2$
 factorial comparison, baseline benchmarks, and field reconstruction. Mesh
@@ -488,12 +498,17 @@ Label & Gridding & LOS & Likelihood / role \\
   velocity correlation $r(f u_{\rm rad})$ and 68\%/95\% posterior interval
   coverage (with mock-to-mock SEs and pooled Wilson CIs) binned by distance to
   the nearest boundary or angular hole.
-  \item \textbf{Radial integral constraint and robustness:} validation of
-  rank-$B$ RIC ($B\in\{1,10,15\}$) on $N=30$ fiducial 2LPT mocks with
-  shuffled-redshift randoms, alongside stability on 10 mocks under $N_r/N_g \in \{3, 6\}$,
+  \item \textbf{Radial integral constraint, DESI-geometry mocks, and robustness:}
+  validation of rank-$B$ RIC ($B\in\{1,10,15\}$) on $N=30$ fiducial 2LPT mocks
+  with shuffled-redshift randoms (Exp.~5a); DESI-geometry 2LPT mock suites
+  ($N=24$ per NGC patch, $B=12$ RIC) incorporating continuous $0.25^\circ$
+  angular completeness, empirical DESI $n(z)$, radial-bin-matched
+  $\mathrm{WEIGHT}\times\mathrm{WEIGHT\_FKP}$ weights, and shuffled randoms
+  (Exp.~5b, which also supply empirical \texttt{B1-Hartlap} covariances on DESI
+  DR1); and stability on 10 mocks under $N_r/N_g \in \{3, 6\}$,
   $k_{\max} \in \{0.060, 0.070, 0.085\}\,h\,\mathrm{Mpc}^{-1}$, padding
   $\ell_{\rm pad} \in \{30, 50, 80\}\,h^{-1}\mathrm{Mpc}$, and $\beta_{\rm fid}
-  \in \{0.20, 0.35, 0.50\}$.
+  \in \{0.20, 0.35, 0.50\}$ (Exp.~4).
 \end{itemize}
 Analysis choices (scale cuts, priors, Slepian construction, sub-volumes) were
 fixed in commit \texttt{f28a557} prior to unblinding the DESI data; later
@@ -504,14 +519,15 @@ Appendix~\ref{app:protocol}.
 \section{Results}\label{sec:results}
 % ---------------------------------------------------------------------
 
-The baseline experiments (Exp.~1, 4, and the $B=1$ DESI DR1 run) were executed
-on a single NVIDIA A100 GPU (Google Colab, JAX~0.11.1), while all Protocol~v2
-ensembles and benchmarks (Exp.~2 with $N=60$ mocks, certified Exp.~3 SBC with
-the 30-mock NUTS audit, the two-arm Exp.~3b truncation suite, Exp.~5a RIC
-validation, and Exp.~6 scaling) were executed on NVIDIA T4 GPUs (Kaggle,
-JAX~0.11.1); all 24 unit tests of the package passed before execution. Most of
-the wall-clock cost lies in CPU-side catalog generation and moment accumulation
-rather than in posterior sampling.
+The baseline experiments (Exp.~1 and Exp.~4) were executed on a single NVIDIA
+A100 GPU (Google Colab, JAX~0.11.1), while all Protocol~v2 ensembles,
+benchmarks, and the $B=12$/$B=1$ DESI DR1 reanalysis (Exp.~2 with $N=60$ mocks,
+certified Exp.~3 SBC with the 30-mock NUTS audit, the two-arm Exp.~3b truncation
+suite, Exp.~5a RIC validation, Exp.~5b DESI-geometry mocks, Exp.~5 DESI DR1
+single-prior joint NUTS, and Exp.~6 scaling) were executed on NVIDIA T4 GPUs
+(Kaggle, JAX~0.11.1); all 24 unit tests of the package passed before execution.
+Most of the wall-clock cost lies in CPU-side catalog generation and moment
+accumulation rather than in posterior sampling.
 
 \subsection{Sampler verification and self-consistency}
 
@@ -533,10 +549,11 @@ exceed the Monte Carlo error of either sampler, we attribute them to the
 independence proposal under-covering the curved $(\Omega_m, b\sigma_8)$
 degeneracy for that realization. This single-realization check motivated
 running four-chain NUTS directly on DESI DR1 and equipping all Protocol~v2
-mock ensembles (Exp.~2, Exp.~3b, and Exp.~5a) with per-posterior PSIS-$\hat k$
-diagnostics and automatic NUTS fallback (achieving $0$ uncertified posteriors).
+mock ensembles (Exp.~2, Exp.~3, Exp.~3b, Exp.~5a, and Exp.~5b) with
+per-posterior PSIS-$\hat k$ diagnostics and automatic NUTS fallback (achieving
+$1021/1022$ certified posteriors, with only $1$ uncertified across all suites).
 
-\begin{figure}[t]
+\begin{figure}[tb]
   \centering
   \includegraphics[width=\textwidth]{figs/fig_slepian_spectrum.pdf}
   \caption{\label{fig:slepian}(a) Normalized Slepian eigenvalue spectra across
@@ -582,7 +599,7 @@ the GR-coupled parameterization $(\Omega_m, \sigma_8, b)$ on both $N_{\rm
 SBC}=100$ linear-Cox realizations and $N_{\rm SBC}=200$ independent 2LPT mocks
 (with $b_2=0.5$, BAO wiggles, and $\sigma_v=3.5\,h^{-1}\mathrm{Mpc}$ FoG).
 
-\begin{figure}[t]
+\begin{figure}[tb]
   \centering
   \includegraphics[width=\textwidth]{figs/fig_sbc_ecdf.pdf}
   \caption{\label{fig:sbc}Simulation-based calibration ECDF differences
@@ -597,11 +614,11 @@ SBC}=100$ linear-Cox realizations and $N_{\rm SBC}=200$ independent 2LPT mocks
   ($N_{\rm SBC}=100$), restoring full five-parameter uniformity
   ($p\in[0.35,0.78]$). Bottom row: independent nonlinear 2LPT+$b_2$+BAO+FoG
   mocks ($N_{\rm SBC}=200$), where $f\sigma_8$ passes the simultaneous test
-  ($p=0.060$, $+0.10\sigma$, $r_\sigma=1.04$) while diagnosing physical
+  ($p=0.059$, $+0.10\sigma$, $r_\sigma=1.04$) while diagnosing physical
   misspecification in $\Omega_m$, $\sigma_8$, $b_1$, and $b_1\sigma_8$.}
 \end{figure}
 
-\begin{table}[t]
+\begin{table}[tb]
 \centering\small
 \caption{\label{tab:calib}Matched-prior SBC summary (PSIS-$\hat k$ certified
 with automatic NUTS fallback) on linear-Cox catalogs (uncorrected baseline,
@@ -638,7 +655,7 @@ $b\sigma_8$ & $+0.02$ & $1.11$ & $0.61$ & $0.95$ & $0.440$ \\
 $\Omega_m$  & $-0.69$ & $1.08$ & $0.56$ & $0.88$ & $<0.001$ \\
 $\sigma_8$  & $+0.35$ & $1.02$ & $0.65$ & $0.91$ & $<0.001$ \\
 $b_1$       & $+0.33$ & $1.35$ & $0.55$ & $0.85$ & $<0.001$ \\
-$f\sigma_8$ & $+0.10$ & $1.04$ & $0.62$ & $0.90$ & $0.060$ \\
+$f\sigma_8$ & $+0.10$ & $1.04$ & $0.62$ & $0.90$ & $0.059$ \\
 $b_1\sigma_8$ & $+1.04$ & $1.53$ & $0.45$ & $0.70$ & $<0.001$ \\
 \bottomrule
 \end{tabular}
@@ -690,7 +707,7 @@ Slepian likelihood or sampler.
 
 On the $N_{\rm SBC}=200$ independent 2LPT mocks ($55/200$ automatic NUTS
 fallbacks, $1/200$ uncertified), $f\sigma_8$ passes the simultaneous ECDF
-uniformity test ($p_{\rm ECDF}=0.060$) with a small mean shift ($+0.10\sigma$),
+uniformity test ($p_{\rm ECDF}=0.059$) with a small mean shift ($+0.10\sigma$),
 $r_\sigma = 1.04$ ($95\%$ CI $[0.94, 1.13]$), and empirical coverage of
 $62\%/90\%$. Notably, under the curved GR-coupled prior roughly one quarter of
 realizations exhibit heavy IMH importance-weight tails ($\hat k > 0.7$);
@@ -727,7 +744,7 @@ variant, and $0/60$ uncertified), while \texttt{B1-Wick} and
 \texttt{B1-Hartlap} achieve median $\hat k = 0.264$ and $0.247$ ($1/60$ and
 $0/60$ fallbacks, $0/60$ uncertified).
 
-\begin{figure}[t]
+\begin{figure}[tb]
   \centering
   \includegraphics[width=\textwidth]{figs/fig_baselines_2x2.pdf}
   \caption{\label{fig:baselines}(a) Mean posterior widths for $f\sigma_8$ and
@@ -740,7 +757,7 @@ $0/60$ fallbacks, $0/60$ uncertified).
   across scale cuts, random density, and embedding padding in Exp.~4 ($N=10$ mocks).}
 \end{figure}
 
-\begin{table}[t]
+\begin{table}[tb]
 \centering\footnotesize
 \caption{\label{tab:baselines}Posterior width, normalized bias, calibration
 ratio $r_\sigma$ (with 95\% bootstrap CI), empirical $68\%/95\%$ coverage,
@@ -839,7 +856,7 @@ compared with $0.611 \pm 0.007$ within $0\text{--}10\,h^{-1}\mathrm{Mpc}$ of
 outer boundaries; \texttt{U-pp} and \texttt{M-pp} give similar point
 correlations ($0.779$ and $0.786$ inside holes; $0.795$ and $0.800$ overall).
 
-\begin{figure}[t]
+\begin{figure}[tb]
   \centering
   \includegraphics[width=\textwidth]{figs/fig_recon_boundary.pdf}
   \caption{\label{fig:recon}Displacement-field reconstruction across $N_{\rm
@@ -865,92 +882,162 @@ intervals reflects both the unmodeled nonlinear 2LPT displacement $f_2\vpsi_2$
 and variance from modes near the $k_{\max}$ cutoff not included in the linear
 Gaussian prior.
 
-\subsection{Radial integral constraint validation and DESI DR1 LRG}
+\subsection{Radial integral constraint, DESI-geometry mocks, and DESI DR1 LRG}
 
 Before applying the model to spectroscopic data whose random catalogs use
 shuffled galaxy redshifts, we validated the rank-$B$ radial integral constraint
 in Eq.~\eqref{eq:ric} on $N=30$ independent fiducial 2LPT mocks with
-shuffled-redshift randoms (all $30/30$ mocks certified with PSIS $\hat k < 0.5$,
-$\hat k_{\max} \le 0.35$, $0$ NUTS fallbacks). Retaining only the rank-1 global
-monopole subtraction ($B=1$) leaves a residual negative shift in $f\sigma_8$
-($\mathrm{bias}/\sigma = -0.17 \pm 0.19$, $r_\sigma = 1.02\,[0.71,1.28]$,
-$67\%/90\%$ coverage, $\mathrm{CRPS}=0.1271$, $\mathrm{LogS}=-0.037$). Applying
-$B=10$ equal-weight radial shells eliminates the mean bias
-($\mathrm{bias}/\sigma = -0.01 \pm 0.18$, $r_\sigma = 0.99\,[0.71,1.24]$,
-$67\%/97\%$ coverage, $\mathrm{CRPS}=0.1232$, $\mathrm{LogS}=+0.029$; paired
-$\Delta\mathrm{CRPS}=-3.1\%$, 95\% CI $[-9.6\%, +2.7\%]$, $p_{\rm Wil}=0.280$),
-and $B=15$ gives consistent performance ($\mathrm{bias}/\sigma = +0.04 \pm
-0.19$, $r_\sigma = 1.03\,[0.74,1.28]$, $63\%/97\%$ coverage,
-$\mathrm{CRPS}=0.1247$, $\mathrm{LogS}=+0.055$) while also lowering the
-$b_{\rm eff}\sigma_8$ shift from $+0.93\sigma$ ($B=1$) to $+0.81\sigma$
-($B=10\text{--}15$). This motivates adopting $B \approx 10\text{--}15$ shells
-whenever random redshifts are shuffled from the observed catalog.
+shuffled-redshift randoms (Exp.~5a; all $30/30$ mocks certified with PSIS
+$\hat k < 0.5$, $\hat k_{\max} \le 0.35$, $0$ NUTS fallbacks). Retaining only
+the rank-1 global monopole subtraction ($B=1$) leaves a residual negative shift
+in $f\sigma_8$ ($\mathrm{bias}/\sigma = -0.17 \pm 0.19$, $r_\sigma =
+1.02\,[0.71,1.28]$, $67\%/90\%$ coverage, $\mathrm{CRPS}=0.1271$,
+$\mathrm{LogS}=-0.037$). Applying $B=10$ equal-weight radial shells eliminates
+the mean bias ($\mathrm{bias}/\sigma = -0.01 \pm 0.18$, $r_\sigma =
+0.99\,[0.71,1.24]$, $67\%/97\%$ coverage, $\mathrm{CRPS}=0.1232$,
+$\mathrm{LogS}=+0.029$; paired $\Delta\mathrm{CRPS}=-3.1\%$, 95\% CI
+$[-9.6\%, +2.7\%]$, $p_{\rm Wil}=0.280$), and $B=15$ gives consistent
+performance ($\mathrm{bias}/\sigma = +0.04 \pm 0.19$, $r_\sigma =
+1.03\,[0.74,1.28]$, $63\%/97\%$ coverage, $\mathrm{CRPS}=0.1247$,
+$\mathrm{LogS}=+0.055$) while also lowering the $b_{\rm eff}\sigma_8$ shift
+from $+0.93\sigma$ ($B=1$) to $+0.81\sigma$ ($B=10\text{--}15$). This motivates
+adopting $B=12$ equal-weight radial shells on DESI DR1.
 
-Following protocol freeze, we unblinded the three spatially disjoint DESI DR1
+To test the pipeline on realistic survey masks and generate empirical
+\texttt{B1-Hartlap} covariances for DESI, we next ran $N=24$ DESI-geometry 2LPT
+mocks per NGC sub-volume with $B=12$ RIC (Exp.~5b). Each mock thins a
+$1280\,h^{-1}\mathrm{Mpc}$ 2LPT+$b_2$+BAO+FoG box by the patch's empirical
+$n(z)$ and a $0.25^\circ$-binned continuous angular completeness map
+$p_{\rm ang}(\mathrm{RA},\sin\mathrm{Dec})$ (preserving the $45\%\text{--}50\%$
+RMS pixel-to-pixel completeness variation of DESI DR1), assigns
+radial-bin-matched $\mathrm{WEIGHT}\times\mathrm{WEIGHT\_FKP}$ weights, and
+pairs the catalog with shuffled-redshift DESI randoms. Across all $72$ mocks,
+$70/72$ achieved PSIS $\hat k < 0.5$ and $2/72$ triggered automatic NUTS
+fallback ($0/72$ uncertified). Uncertainty calibration remains consistent with
+unity across every patch and parameter: for $f\sigma_8$,
+$r_\sigma = 0.88\,[0.56,1.17]$ (\texttt{NGC-West}, $71\%/83\%$ cov.),
+$0.91\,[0.66,1.13]$ (\texttt{NGC-Mid}, $58\%/92\%$ cov.), and
+$1.14\,[0.82,1.42]$ (\texttt{NGC-East}, $58\%/83\%$ cov.), with
+$r_\sigma\in[0.96,1.03]$ for $b_{\rm eff}\sigma_8$ and
+$r_\sigma\in[0.91,0.95]$ for $\Omega_m$. However, because the mock generator
+applies a $0.25^\circ$-binned angular completeness map and sky-uncorrelated
+weights to the galaxies while the reference random catalog retains DESI's
+unbinned sub-$0.25^\circ$ veto/tile mask and angularly varying weights, a
+small transverse ($\mu\approx 0$) excess enters the mocks: $b_{\rm eff}\sigma_8$
+shifts upward by $+0.90\text{--}1.30\sigma$ (largest in \texttt{NGC-Mid}, which
+has the lowest occupancy $f_{\rm occ}=0.428$) and $f\sigma_8$ shifts mildly
+downward by $-0.39\text{--}0.51\sigma$ ($-0.077$ to $-0.080$,
+$\mathrm{SE}\approx 0.19\sigma$). This binning mismatch is absent on the real
+DESI catalog, where galaxies and randoms share the identical angular mask.
+Across the $p=12$ multipole bins, the 24 DESI-geometry mocks per patch yield a
+Hartlap factor of $\alpha_H = (24 - 12 - 2)/(24 - 1) = 0.435$ for
+\texttt{B1-Hartlap}.
+
+Following protocol freeze, we analyzed the three spatially disjoint DESI DR1
 LRG1 NGC sub-volumes~\cite{DESI2024_II,DESI_DR1} ($0.40 \le z \le 0.60$,
 $129{,}970$ galaxies and $838{,}267$ randoms in total, with
-$N_r/N_g \in [6.07, 6.84]$ and quadratic-weight $w^2$ shot-noise covariance). All four-chain NUTS runs across the three patches and
-both free-growth and GR parameterizations converged with zero divergent
-transitions, $\hat R_{\max} \le 1.008$, and $\mathrm{ESS}_{\min} \ge 262$.
+$N_r/N_g \in [6.07, 6.84]$ and quadratic-weight $w^2$ shot-noise covariance)
+using $B=12$ RIC as our primary specification, alongside the legacy $B=1$
+specification for direct sensitivity comparison. Rather than combining patches
+only by Gaussian inverse-variance weighting (IVW), we sample the exact
+single-prior joint posterior $\log p(\bm\theta\mid\{\bm y_p\}) = \sum_{p=1}^3
+\log\mathcal L_p(\bm\theta) + \log\pi(\bm\theta)$ directly with four-chain
+NUTS. Every per-patch and joint NUTS run across both $B=12$ and $B=1$ (and for
+\texttt{U-rad}, \texttt{B1-Wick}, and \texttt{B1-Hartlap}) converged with zero
+divergent transitions, $\hat R_{\max} \le 1.015$ ($B=12$; $\le 1.017$ including
+$B=1$), and $\mathrm{ESS}_{\min} \ge 301$ for \texttt{U-rad} ($\ge 251$ across
+all \texttt{B1} baselines).
 
-\begin{figure}[t]
+\begin{figure}[tb]
   \centering
   \includegraphics[width=\textwidth]{figs/fig_desi_lrg.pdf}
   \caption{\label{fig:desi}Unblinded DESI DR1 LRG1 NGC results across three
-  disjoint sub-volumes ($0.40 \le z \le 0.60$, $z_{\rm eff}=0.509$). (a) Joint
-  68\% credible ellipses in $(b\sigma_8, f\sigma_8)$ for each sub-volume and
-  their inverse-variance combination (68\% solid, 95\% dashed black), compared
-  with the Planck 2018 $\Lambda$CDM prediction ($f\sigma_8=0.475$). (b) Forest
-  plot of $f\sigma_8$ across patches, combined unbinned free-$f$ and GR fits,
-  and analytic-Wick B1 multipoles.}
+  disjoint sub-volumes ($0.40 \le z \le 0.60$, $z_{\rm eff}=0.509$, primary
+  $B=12$ RIC). (a) Joint 68\% credible ellipses in $(b\sigma_8, f\sigma_8)$ for
+  each sub-volume and the exact single-prior multi-patch NUTS posterior (68\%
+  solid, 95\% dashed black; cross marks mean), compared with the Planck 2018
+  $\Lambda$CDM prediction ($f\sigma_8=0.475$). (b) Forest plot of $f\sigma_8$
+  across patches, single-prior joint NUTS for free $f$ ($B=12$ and legacy
+  $B=1$), mock-calibrated \texttt{B1-Hartlap} (joint, $\alpha_H=0.435$), and
+  joint GR $f$ ($B=12$), annotated with restricted 4-dof $(b\sigma_8,f\sigma_8)$
+  consistency $\chi^2$ and maximum non-Gaussian pairwise tension.}
 \end{figure}
 
-\begin{table}[t]
+\begin{table}[tb]
 \centering\footnotesize
 \caption{\label{tab:desi}Unblinded DESI DR1 LRG1 NGC constraints across three
-disjoint sub-volumes ($0.40 \le z \le 0.60$, $k_{\rm fit}=0.055\,h\,\mathrm{Mpc}^{-1}$)
-and their inverse-variance combinations. The B1 baseline on DESI uses the
-analytic Wick covariance (shown for reference only, as Wick covariance is
-uncalibrated on nonlinear mocks). All four-chain NUTS runs achieved zero
-divergences and $\hat R \le 1.008$.}
+disjoint sub-volumes ($0.40 \le z \le 0.60$, $k_{\rm fit}=0.055\,h\,\mathrm{Mpc}^{-1}$,
+primary $B=12$ RIC) together with exact single-prior joint multi-patch NUTS
+($B=12$ and legacy $B=1$) and Gaussian inverse-variance weighting (IVW, shown
+only to illustrate prior triple-counting). The final column reports
+\texttt{B1-Hartlap} free-$f$ constraints using the 24 DESI-geometry mocks per
+patch ($\alpha_H=0.435$). All four-chain NUTS runs achieved zero divergences
+and $\hat R \le 1.017$.}
 
 \setlength{\tabcolsep}{3.5pt}\scriptsize
 \begin{tabular}{lcccccccc}
 \toprule
-Sub-volume & $N_g$ & $z_{\rm eff}$ & $K$ & $f\sigma_8$ (free) & $b\sigma_8$ (free) & $\Omega_m$ (free) & $f\sigma_8$ (GR) & $f\sigma_8$ (B1 Wick) \\
+Sub-volume & $N_g$ & $z_{\rm eff}$ & $K$ & $f\sigma_8$ (free) & $b\sigma_8$ (free) & $\Omega_m$ (free) & $f\sigma_8$ (GR) & $f\sigma_8$ (B1-Hart.) \\
 \midrule
-NGC-West & $39{,}967$ & $0.510$ & $517$ & $0.460 \pm 0.211$ & $1.353 \pm 0.238$ & $0.341 \pm 0.101$ & $0.442 \pm 0.130$ & $0.514 \pm 0.232$ \\
-NGC-Mid  & $31{,}668$ & $0.508$ & $322$ & $0.773 \pm 0.263$ & $1.344 \pm 0.257$ & $0.395 \pm 0.113$ & $0.525 \pm 0.136$ & $0.704 \pm 0.271$ \\
-NGC-East & $58{,}335$ & $0.510$ & $666$ & $0.646 \pm 0.196$ & $1.389 \pm 0.205$ & $0.411 \pm 0.096$ & $0.543 \pm 0.129$ & $0.656 \pm 0.235$ \\
+NGC-West ($B=12$) & $39{,}967$ & $0.510$ & $517$ & $0.481 \pm 0.213$ & $1.348 \pm 0.238$ & $0.340 \pm 0.100$ & $0.447 \pm 0.128$ & $0.577 \pm 0.332$ \\
+NGC-Mid ($B=12$)  & $31{,}668$ & $0.508$ & $322$ & $0.945 \pm 0.261$ & $1.356 \pm 0.261$ & $0.396 \pm 0.112$ & $0.578 \pm 0.120$ & $0.838 \pm 0.322$ \\
+NGC-East ($B=12$) & $58{,}335$ & $0.510$ & $666$ & $0.670 \pm 0.208$ & $1.459 \pm 0.201$ & $0.446 \pm 0.092$ & $0.554 \pm 0.129$ & $0.717 \pm 0.332$ \\
 \midrule
-Combined & $129{,}970$ & $0.509$ & --- & $0.600 \pm 0.126$ & $1.354 \pm 0.132$ & $0.376 \pm 0.059$ & $0.503 \pm 0.076$ & $0.611 \pm 0.140$ \\
+Joint NUTS ($B=12$) & $129{,}970$ & $0.509$ & --- & $0.645 \pm 0.144$ & $1.344 \pm 0.163$ & $0.372 \pm 0.074$ & $0.573 \pm 0.103$ & $0.764 \pm 0.254$ \\
+Joint NUTS ($B=1$)  & $129{,}970$ & $0.509$ & --- & $0.549 \pm 0.134$ & $1.285 \pm 0.146$ & $0.340 \pm 0.064$ & $0.522 \pm 0.112$ & $0.656 \pm 0.248$ \\
+IVW ($B=12$, ref.)  & $129{,}970$ & $0.509$ & --- & $0.656 \pm 0.129$ & $1.387 \pm 0.132$ & $0.390 \pm 0.057$ & $0.533 \pm 0.072$ & --- \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-Table~\ref{tab:desi} and Fig.~\ref{fig:desi} summarize the per-patch and
-combined posteriors. The three disjoint sub-volumes are mutually consistent
-across all parameters ($\chi^2/\mathrm{dof} = 1.84/6$, $p=0.934$ for free
-growth; $\chi^2/\mathrm{dof} = 0.57/6$, $p=0.997$ for GR, where the unusually
-high $p$-value reflects weakly constrained individual $(\Omega_m,\sigma_8,b)$
-directions whose marginal widths are partially set by the uniform prior; in the
-better-constrained growth rate alone, $\chi^2/\mathrm{dof}=0.34/2$). Combining
-the three disjoint volumes by inverse-variance weighting yields:
+Table~\ref{tab:desi} and Fig.~\ref{fig:desi} summarize the per-patch and joint
+posteriors. Evaluating inter-patch consistency directly on the better-constrained
+$(b\sigma_8, f\sigma_8)$ subspace (4 dof) and via sample-based non-Gaussian
+pairwise differences confirms mutual agreement across all three disjoint
+sub-volumes at $B=12$: for free growth, $\chi^2/\mathrm{dof} = 1.91/4$
+($p=0.752$) with maximum pairwise tension $1.19\sigma$ ($p_{\rm two\text{-}sided}
+= 0.235$, \texttt{NGC-West} vs.\ \texttt{NGC-Mid} in $f\sigma_8$); under GR,
+$\chi^2/\mathrm{dof} = 0.65/4$ ($p=0.957$, max pairwise tension $0.65\sigma$,
+$p=0.515$). Prior-boundary touch fractions (draws within $2\%$ of box edges)
+stay below $2.0\%$ in $f\sigma_8$, $0.0\%$ in $b\sigma_8$, $4.3\%$ near the
+upper $\Omega_m=0.60$ bound (\texttt{NGC-East}), and $3.7\%$ in $\sigma_8$,
+confirming that the posteriors are likelihood-dominated in $(b\sigma_8, f\sigma_8)$
+while the weaker $\Omega_m$ constraint explains the high 6-dof GR $p$-value
+($\chi^2=1.20/6$, $p=0.977$). Four quantitative findings stand out:
 \begin{itemize}
-  \item \emph{Free growth:} $f\sigma_8 = 0.600 \pm 0.126$,
-  $b\sigma_8 = 1.354 \pm 0.132$, and $\Omega_m = 0.376 \pm 0.059$
-  ($+0.99\sigma$ above the Planck 2018 $\Lambda$CDM value
+  \item \emph{Primary single-prior joint constraints ($B=12$ RIC):} under free
+  growth, joint NUTS yields $f\sigma_8 = 0.645 \pm 0.144$,
+  $b\sigma_8 = 1.344 \pm 0.163$, and $\Omega_m = 0.372 \pm 0.074$
+  ($+1.18\sigma$ above the Planck 2018 $\Lambda$CDM reference
   $f\sigma_8(0.509)=0.475$, in the same direction as the free-prior projection
-  shift seen in Exp.~1). Analytic-Wick B1 multipoles give a consistent mean
-  ($0.611 \pm 0.140$, $\chi^2/\mathrm{dof}=1.67/6$, $p=0.947$), though width
-  comparisons against \texttt{B1-Wick} are not used to claim information gain
-  because \texttt{B1-Wick} was overconfident on nonlinear mocks
-  (Table~\ref{tab:baselines}).
-  \item \emph{General relativity ($f=\Omega_m(z)^{0.55}$):}
-  $f\sigma_8 = 0.503 \pm 0.076$ ($+0.37\sigma$ from Planck 2018 $\Lambda$CDM,
-  and close to B1-GR's $0.499 \pm 0.079$), with combined parameters
-  $\Omega_m = 0.357 \pm 0.056$, $\sigma_8 = 0.853 \pm 0.120$, and
-  $b = 2.22 \pm 0.40$.
+  shift seen in Exp.~1). Under general relativity ($f=\Omega_m(z)^{0.55}$),
+  joint NUTS gives $f\sigma_8 = 0.573 \pm 0.103$ ($+0.95\sigma$ from Planck
+  2018), with $\Omega_m = 0.361 \pm 0.070$, $\sigma_8 = 0.959 \pm 0.164$, and
+  $b = 1.91 \pm 0.45$.
+  \item \emph{Sensitivity to radial integral constraint ($B=12$ vs.\ $B=1$):}
+  omitting shell-wise RIC ($B=1$) shifts joint free $f\sigma_8$ downward by
+  $-0.096$ to $0.549 \pm 0.134$ ($+0.55\sigma$ from Planck 2018) and GR
+  $f\sigma_8$ by $-0.051$ to $0.522 \pm 0.112$ ($+0.42\sigma$), driven mainly
+  by the smallest patch \texttt{NGC-Mid} ($0.768 \to 0.945$ free;
+  $0.527 \to 0.578$ GR). The sign matches the radial-mode suppression seen in
+  Exp.~5a, and both specifications remain statistically consistent with Planck
+  2018.
+  \item \emph{Single-prior joint NUTS vs.\ naïve IVW:} combining per-patch
+  posteriors by Gaussian IVW triple-counts the uniform box priors on
+  $(\Omega_m,\sigma_8,b)$ and artificially shrinks the GR uncertainty by $30\%$
+  ($\sigma(f\sigma_8) = 0.072$ for IVW vs.\ $0.103$ for exact single-prior
+  joint NUTS at $B=12$, and $0.073$ vs.\ $0.112$ at $B=1$), while shrinking
+  free-growth $\sigma(\Omega_m)$ by $23\%$ ($0.057$ vs.\ $0.074$) and
+  $\sigma(b\sigma_8)$ by $19\%$ ($0.132$ vs.\ $0.163$). Exact joint multi-patch
+  sampling is therefore essential whenever individual patches remain partially
+  prior-informed.
+  \item \emph{Comparison with \texttt{B1-Hartlap} and \texttt{B1-Wick}:} at
+  $B=12$, joint \texttt{B1-Hartlap} yields $f\sigma_8 = 0.764 \pm 0.254$ (free)
+  and $0.548 \pm 0.137$ (GR), fully consistent with \texttt{U-rad} while
+  exhibiting the expected precision penalty from the finite-mock Hartlap factor
+  $\alpha_H = 0.435$ ($N_{\rm mock}=24$, $p=12$). Analytic-Wick multipoles give
+  $0.595 \pm 0.145$ (free) and $0.534 \pm 0.120$ (GR), consistent in mean but
+  uncalibrated on nonlinear mocks (Table~\ref{tab:baselines}).
 \end{itemize}
 
 \subsection{Computational cost and scaling}\label{sec:scaling}
@@ -959,7 +1046,7 @@ Figure~\ref{fig:scaling} quantifies the wall-clock time and memory scaling of
 the pipeline on an NVIDIA T4 GPU (Exp.~6, JAX~0.11.1) across both random
 catalog size $N_r$ and maximum wavenumber $k_{\max}$.
 
-\begin{figure}[t]
+\begin{figure}[tb]
   \centering
   \includegraphics[width=\textwidth]{figs/fig_scaling.pdf}
   \caption{\label{fig:scaling}Measured computational scaling on an NVIDIA T4 GPU
@@ -1034,29 +1121,33 @@ controlled experiments clarify both what works and where the model breaks down:
   baseline analysis to $k_{\rm fit} \approx 0.055\,h\,\mathrm{Mpc}^{-1}$, which
   limits DESI precision relative to full-shape analyses reaching
   $k \approx 0.20\,h\,\mathrm{Mpc}^{-1}$~\cite{DESI2024_V,DESI2024_FullShape}.
-  While $f\sigma_8$ passes 2LPT SBC ($p_{\rm ECDF}=0.060$) with small bias
+  While $f\sigma_8$ passes 2LPT SBC ($p_{\rm ECDF}=0.059$) with small bias
   ($+0.10\sigma$ in SBC, $+0.09\sigma$ on $N=60$ fiducial mocks) and
   $r_\sigma = 0.96\text{--}1.04$, SBC reveals $-0.69\sigma$ shape bias in
   $\Omega_m$ from unmodeled small-scale damping and upward bias renormalization
   in bare $b_1\sigma_8$ from $b_2$. Including BAO wiggles in
   $P_{L,1}(k;\Omega_m)$ and a radial FoG damping factor inside the Chebyshev
   Gram precomputation requires no change to the Slepian marginalization.
-  \item \emph{DESI systematic caveats (RIC, joint likelihood, and mocks):}
-  three caveats apply to the DESI DR1 demonstration currently reported in
-  Table~\ref{tab:desi}. First, while we validated the rank-$B$ radial integral
-  constraint (Eq.~\eqref{eq:ric}) on $N=30$ shuffled-random 2LPT mocks (where
-  $B=10$ reduced $f\sigma_8$ bias from $-0.17\sigma$ to $-0.01\sigma$), the
-  DESI numbers in Table~\ref{tab:desi} still use the original $B=1$ monopole
-  subtraction pending completion of the $B=12$ DESI reanalysis. Second,
-  combining the three sub-volumes via inverse-variance weighting approximates
-  each patch posterior as Gaussian and multiplies the uniform prior three
-  times; a joint multi-patch NUTS likelihood summing the three log-likelihoods
-  under a single prior is preferable. Third, the validation mocks in
-  Sec.~\ref{sec:mocks} use a cone footprint rather than DESI's exact angular
-  completeness mask, $n(z)$, and FKP weights (nor DESI-mock Hartlap covariances
-  for B1). All three extensions (rank-$B$ shell RIC, joint multi-patch NUTS,
-  and DESI-geometry 2LPT mocks) are implemented and unit-tested in our public
-  repository.
+  \item \emph{DESI systematic caveats and remaining approximations:}
+  Protocol~v2 incorporated rank-$12$ radial integral constraints, exact
+  single-prior joint multi-patch NUTS (exposing the $30\%$ GR uncertainty
+  underestimation caused by prior triple-counting under Gaussian IVW), and
+  DESI-geometry 2LPT mocks with empirical \texttt{B1-Hartlap} covariances.
+  Three DESI-specific limitations remain. First, the Exp.~5b mock generator
+  applies a $0.25^\circ$-binned angular completeness map and sky-uncorrelated
+  radial-bin weights to the mock galaxies while retaining DESI's unbinned
+  sub-$0.25^\circ$ veto/tile mask for the randoms, leaving a $+0.9\text{--}1.3\sigma$
+  $b_{\rm eff}\sigma_8$ and $-0.4\text{--}0.5\sigma$ $f\sigma_8$ mock-level
+  mismatch; end-to-end validation against official DESI fiber-assignment mocks
+  (incorporating exact imaging systematics and \texttt{altmtl} completeness)
+  remains necessary for precision cosmology. Second, $N_{\rm mock}=24$
+  DESI-geometry mocks per patch incur a strong Hartlap precision penalty
+  ($\alpha_H=0.435$ for $p=12$ bins), so the \texttt{B1-Hartlap} widths in
+  Table~\ref{tab:desi} reflect finite-mock inflation rather than the asymptotic
+  multipole Fisher limit. Third, adding $B=12$ RIC shifts joint free-$f$
+  $f\sigma_8$ by $+0.096$ ($+0.67\sigma$) relative to $B=1$, indicating that
+  radial-selection modeling choices remain a non-negligible fraction of the
+  statistical error at $k_{\rm fit}=0.055\,h\,\mathrm{Mpc}^{-1}$.
   \item \emph{Fixed-point projection shifts vs.\ SBC, and IMH certification:}
   under a wide uniform free-growth prior, the $(\Omega_m, b\sigma_8, f\sigma_8)$
   degeneracy produces a positive shift in the frequentist posterior mean at a
@@ -1066,10 +1157,11 @@ controlled experiments clarify both what works and where the model breaks down:
   offset of $0.43\sigma$ in $\Omega_m$, equipping our Protocol~v2 ensembles
   with per-posterior PSIS-$\hat k$ diagnostics~\cite{Vehtari2024} and automatic
   NUTS fallback ($\hat k > 0.7$ or $\mathrm{ESS}_{\rm IS} < 50$) certified
-  $99.9\%$ of posteriors across Exp.~2 ($N=360$), Exp.~3 ($N=300$), Exp.~3b
-  ($N=200$), and Exp.~5a ($N=90$; only $1/950$ uncertified), corroborated by
-  the 30-mock random NUTS rank audit ($\mathrm{KS}\le 0.10$, $p_{\rm KS}\ge 0.999$),
-  while DESI DR1 uses four-chain NUTS exclusively.
+  $1021/1022$ ($99.9\%$) of unique mock posteriors across Exp.~2 ($N=360$),
+  Exp.~3 ($N=300$), Exp.~3b ($N=200$), Exp.~5a ($N=90$), and Exp.~5b ($N=72$;
+  $101$ NUTS fallbacks, $1$ uncertified), corroborated by the 30-mock random
+  NUTS rank audit ($\mathrm{KS}\le 0.10$, $p_{\rm KS}\ge 0.999$), while DESI
+  DR1 uses four-chain NUTS exclusively.
   \item \emph{Alcock--Paczynski geometry and velocity coverage:} comoving
   distances are evaluated in a fixed fiducial cosmology, so Alcock--Paczynski
   distortions are not separated dynamically. For peculiar-velocity
@@ -1085,8 +1177,8 @@ point-process formulation provides analytic marginalization of all $2M$ latent
 modes without hierarchical funnels, calibrated $f\sigma_8$ inference without
 auxiliary covariance mocks, and mutually consistent growth constraints across
 three independent sub-volumes of DESI DR1. Extending the radial operators to
-incorporate BAO wiggles, radial FoG damping, rank-$B$ RIC, and Alcock--Paczynski
-scaling is complementary to nonlinear mesh-based field-level
+incorporate BAO wiggles, radial FoG damping, and Alcock--Paczynski scaling is
+complementary to nonlinear mesh-based field-level
 pipelines~\cite{Jasche2019,Bayer2026}.
 
 % ---------------------------------------------------------------------
@@ -1113,11 +1205,14 @@ cross-check from three to one catalog per forward model) and commit
 \texttt{7866aef} (slicing the $3\times 3$ $(\Omega_m,\sigma_8,b)$ block of the
 $5\times 5$ GR covariance matrix when computing the inter-patch $\chi^2$ in
 Exp.~5). A subsequent validation expansion (Protocol~v2, tag
-\texttt{protocol-v2} and commits \texttt{b4772ea}--\texttt{0ec71c1}) added
+\texttt{protocol-v2} and commits \texttt{b4772ea}--\texttt{fca15e7}) added
 per-posterior PSIS-$\hat k$ certification with automatic NUTS fallback, paired
 bootstrap and Wilcoxon--Holm testing on $N=60$ fiducial mocks (Exp.~2),
 certified SBC with a 30-mock NUTS audit (Exp.~3), the two-arm zero-truncation
 SBC suite (Exp.~3b), rank-$B$ RIC validation on shuffled-random mocks (Exp.~5a),
+DESI-geometry 2LPT mocks with continuous $0.25^\circ$ angular completeness and
+empirical \texttt{B1-Hartlap} covariances (Exp.~5b), single-prior joint
+multi-patch NUTS reanalysis of DESI DR1 at $B=12$ and legacy $B=1$ (Exp.~5),
 and GPU computational scaling benchmarks (Exp.~6).
 
 \paragraph*{Data and code availability.}
