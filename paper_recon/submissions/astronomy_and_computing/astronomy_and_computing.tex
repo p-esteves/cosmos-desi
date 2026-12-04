@@ -1113,7 +1113,11 @@ controlled experiments clarify both what works and where the model breaks down:
   accumulation scales as $\mathcal O(N_g M)$ for linear galaxy vectors and
   $\mathcal O(N_r M^2)$ for random second-moment matrices, while each
   marginal-likelihood Cholesky factorization scales as $\mathcal O(K^3)$ (with
-  $M, K \propto k_{\max}^3 V_e$). As quantified in Sec.~\ref{sec:scaling} and
+  $M, K \propto k_{\max}^3 V_e$). Practically, \texttt{U-rad} serves as an
+  aliasing-free reference whenever $N_r \lesssim 10^5$ or irregular sub-cell
+  masks are present, whereas \texttt{M-rad} provides a drop-in $17.7\times$
+  faster approximation for $N_r \sim 10^6$ at linear wavenumbers. As quantified
+  in Sec.~\ref{sec:scaling} and
   Fig.~\ref{fig:scaling}, pushing $k_{\max}$ to $0.20\,h\,\mathrm{Mpc}^{-1}$ on
   the same box ($M\approx 37{,}700$, $K\approx 10{,}600$) would require
   $\sim 127\,\mathrm{GB}$ for dense moment matrices and $\sim 2.1\,\mathrm{s}$
@@ -1172,8 +1176,9 @@ controlled experiments clarify both what works and where the model breaks down:
   reconstruction, conditional Wiener draws provide uniform spatial uncertainty
   intervals even inside masked holes, but their $52\text{--}55\%$ /
   $80\text{--}83\%$ empirical coverage shows that nonlinear displacement
-  variance ($f_2\vpsi_2$) must be accounted for before using linear field
-  intervals for precision velocity analyses.
+  variance ($f_2\vpsi_2$) must be accounted for---for instance via an empirical
+  small-scale residual-variance term or a nonlinear forward model---before
+  using linear field intervals for precision velocity analyses.
 \end{enumerate}
 
 Within these stated linear-scale limits, the Rao--Blackwellized Slepian
@@ -1181,8 +1186,9 @@ point-process formulation provides analytic marginalization of all $2M$ latent
 modes without hierarchical funnels, calibrated $f\sigma_8$ inference without
 auxiliary covariance mocks, and mutually consistent growth constraints across
 three independent sub-volumes of DESI DR1. Extending the radial operators to
-incorporate BAO wiggles, radial FoG damping, and Alcock--Paczynski scaling is
-complementary to nonlinear mesh-based field-level
+incorporate BAO wiggles, radial FoG damping, Alcock--Paczynski scaling, and
+nonlinear gravity and bias via low-rank or hybrid approximations is a natural
+direction for future work, complementary to nonlinear mesh-based field-level
 pipelines~\cite{Jasche2019,Bayer2026}.
 
 % ---------------------------------------------------------------------
