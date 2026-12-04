@@ -333,89 +333,139 @@ def make_fig_desi_lrg(exp5_path, out_path):
     d5 = _load(exp5_path)
     patches = list(d5["patches"].keys())
     pcols = [PALETTE["blue"], PALETTE["green"], PALETTE["amber"]]
+    b_ric = int(d5.get("n_ric_shells", 1))
 
-    fig, axes = plt.subplots(1, 2, figsize=(7.4, 3.0), dpi=300)
+    fig, axes = plt.subplots(1, 2, figsize=(7.6, 3.25), dpi=300)
 
-    # Panel A: 2D (bs8, fs8) posteriors across 3 disjoint DESI NGC patches + combined + Planck18 prediction
+    # Panel A: 2D (bs8, fs8) posteriors across 3 disjoint DESI NGC patches + joint NUTS + Planck18
     ax = axes[0]
     for pname, col in zip(patches, pcols):
         uf = d5["patches"][pname]["unbinned_free"]
         mean = [uf["bs8"]["mean"], uf["fs8"]["mean"]]
         cov = np.asarray(uf["cov"])[np.ix_([1, 2], [1, 2])]
-        _cov_ellipse(ax, mean, cov, nsig=1.515, edgecolor=col, facecolor=col, alpha=0.18, lw=1.2)
+        _cov_ellipse(ax, mean, cov, nsig=1.515, edgecolor=col, facecolor=col, alpha=0.16, lw=1.2)
         _cov_ellipse(ax, mean, cov, nsig=1.515, edgecolor=col, facecolor="none", lw=1.3, label=f"{pname} (68%)")
         ax.scatter([mean[0]], [mean[1]], color=col, s=22, zorder=4)
 
-    c_free = d5["consistency_free"]
-    m_comb = [c_free["combined_mean"][1], c_free["combined_mean"][2]]
-    cov_comb = np.asarray(c_free["combined_cov"])[np.ix_([1, 2], [1, 2])]
+    if "joint" in d5:
+        jf = d5["joint"]["unbinned_free"]
+        m_comb = [jf["bs8"]["mean"], jf["fs8"]["mean"]]
+        cov_comb = np.asarray(jf["cov"])[np.ix_([1, 2], [1, 2])]
+        comb_label = rf"Joint NUTS ($B={b_ric}$, 68/95%)"
+    else:
+        c_free = d5["consistency_free"]
+        m_comb = [c_free["combined_mean"][1], c_free["combined_mean"][2]]
+        cov_comb = np.asarray(c_free["combined_cov"])[np.ix_([1, 2], [1, 2])]
+        comb_label = "Combined (unbinned)"
     _cov_ellipse(ax, m_comb, cov_comb, nsig=1.515, edgecolor=PALETTE["black"], facecolor="none", lw=1.8, ls="-",
-                 label="Combined (unbinned)")
+                 label=comb_label)
     _cov_ellipse(ax, m_comb, cov_comb, nsig=2.447, edgecolor=PALETTE["black"], facecolor="none", lw=1.1, ls="--")
+    ax.scatter([m_comb[0]], [m_comb[1]], color=PALETTE["black"], marker="x", s=34, lw=1.5, zorder=5)
 
     # Planck 2018 LCDM prediction band at mean z_eff
-    z_mean = float(np.mean([d5["patches"][p]["z_eff"] for p in patches]))
+    z_mean = float(d5.get("joint", {}).get("z_eff_comb", np.mean([d5["patches"][p]["z_eff"] for p in patches])))
     fs8_planck = float(cosmo.growth_f(z_mean, 0.3153) * 0.8111 * cosmo.growth_D(z_mean, 0.3153))
     ax.axhline(fs8_planck, color=PALETTE["orange"], ls=":", lw=1.3,
                label=rf"Planck 2018 $\Lambda$CDM ($f\sigma_8={fs8_planck:.3f}$)")
 
     ax.set_xlabel(r"$b\sigma_8(z_{\rm eff})$")
     ax.set_ylabel(r"$f\sigma_8(z_{\rm eff})$")
-    ax.set_ylim(0.08, 1.66)
+    ax.set_xlim(0.76, 1.98)
+    ax.set_ylim(0.05, 1.88)
     ax.legend(
         frameon=True, facecolor="white", edgecolor="none", framealpha=0.92,
-        loc="upper left", fontsize=6.7, borderpad=0.3, labelspacing=0.3,
+        loc="upper left", fontsize=6.4, borderpad=0.28, labelspacing=0.26,
     )
-    ax.set_title(r"(a) DESI DR1 LRG1 NGC ($0.4 \leq z \leq 0.6$)")
+    ax.set_title(rf"(a) DESI DR1 LRG NGC ($B={b_ric}$ RIC)")
 
-    # Panel B: Forest plot of fs8 across patches, combined unbinned, B1, and GR-fixed
+    # Panel B: Forest plot of fs8 across patches, joint single-prior NUTS (B=12 & B=1), B1-Hartlap, and GR-fixed
     ax = axes[1]
-    labels, means, stds, fcols = [], [], [], []
+    labels, means, stds, fcols, markers = [], [], [], [], []
     for pname, col in zip(patches, pcols):
         uf = d5["patches"][pname]["unbinned_free"]
-        labels.append(pname)
+        labels.append(f"{pname} ($B={b_ric}$)")
         means.append(uf["fs8"]["mean"])
         stds.append(uf["fs8"]["std"])
         fcols.append(col)
-    labels.append("Combined (free $f$)")
-    means.append(c_free["combined_mean"][2])
-    stds.append(c_free["combined_std"][2])
-    fcols.append(PALETTE["black"])
+        markers.append("o")
 
-    c_b1 = d5["consistency_b1_free"]
-    labels.append("B1 multipoles (comb.)")
-    means.append(c_b1["combined_mean"][2])
-    stds.append(c_b1["combined_std"][2])
-    fcols.append(PALETTE["purple"])
+    if "joint" in d5:
+        jf = d5["joint"]["unbinned_free"]
+        labels.append(rf"Joint free $f$ ($B={b_ric}$)")
+        means.append(jf["fs8"]["mean"])
+        stds.append(jf["fs8"]["std"])
+        fcols.append(PALETTE["black"])
+        markers.append("o")
 
-    # Exact inverse-variance combination of GR fs8 across the 3 disjoint patches
-    gr_ms = [d5["patches"][p]["unbinned_gr"]["fs8"]["mean"] for p in patches]
-    gr_ss = [d5["patches"][p]["unbinned_gr"]["fs8"]["std"] for p in patches]
-    gr_ws = [1.0 / (s * s) for s in gr_ss]
-    fs8_gr = float(sum(w * m for w, m in zip(gr_ws, gr_ms)) / sum(gr_ws))
-    fs8_gr_std = float((1.0 / sum(gr_ws)) ** 0.5)
-    labels.append("Combined (GR $f$)")
-    means.append(fs8_gr)
-    stds.append(fs8_gr_std)
-    fcols.append(PALETTE["orange"])
+        if "legacy_no_ric" in d5 and "joint" in d5["legacy_no_ric"]:
+            jf1 = d5["legacy_no_ric"]["joint"]["unbinned_free"]
+            labels.append(r"Joint free $f$ ($B=1$)")
+            means.append(jf1["fs8"]["mean"])
+            stds.append(jf1["fs8"]["std"])
+            fcols.append(PALETTE["grey"])
+            markers.append("s")
+
+        jb1 = d5["joint"].get("b1_hartlap_free") or d5["joint"].get("b1_wick_free")
+        jb1_lab = "B1-Hartlap (joint)" if "b1_hartlap_free" in d5["joint"] else "B1-Wick (joint)"
+        labels.append(jb1_lab)
+        means.append(jb1["fs8"]["mean"])
+        stds.append(jb1["fs8"]["std"])
+        fcols.append(PALETTE["purple"])
+        markers.append("D")
+
+        jgr = d5["joint"]["unbinned_gr"]
+        labels.append(rf"Joint GR $f$ ($B={b_ric}$)")
+        means.append(jgr["fs8"]["mean"])
+        stds.append(jgr["fs8"]["std"])
+        fcols.append(PALETTE["orange"])
+        markers.append("o")
+    else:
+        c_free = d5["consistency_free"]
+        labels.append("Combined (free $f$)")
+        means.append(c_free["combined_mean"][2])
+        stds.append(c_free["combined_std"][2])
+        fcols.append(PALETTE["black"])
+        markers.append("o")
 
     yp = np.arange(len(labels))[::-1]
-    for y, m, s, col in zip(yp, means, stds, fcols):
-        ax.errorbar(m, y, xerr=s, fmt="o", color=col, ecolor=col, markersize=5.0, capsize=3.0, lw=1.5)
+    for y, m, s, col, mk in zip(yp, means, stds, fcols, markers):
+        ax.errorbar(m, y, xerr=s, fmt=mk, color=col, ecolor=col, markersize=4.8, capsize=2.8, lw=1.45)
     ax.axvline(fs8_planck, color=PALETTE["orange"], ls=":", lw=1.3)
     ax.axvspan(fs8_planck - 0.015, fs8_planck + 0.015, color=PALETTE["orange"], alpha=0.14)
     ax.set_yticks(yp)
-    ax.set_yticklabels(labels, fontsize=7.8)
+    ax.set_yticklabels(labels, fontsize=7.4)
+    ax.set_xlim(0.12, 1.38)
+    ax.set_ylim(-0.65, len(labels) - 0.35)
     ax.set_xlabel(r"$f\sigma_8(z_{\rm eff})$")
+
+    if "consistency_free_bs8_fs8" in d5 and "consistency_gr_bs8_fs8" in d5:
+        cf = d5["consistency_free_bs8_fs8"]
+        cg = d5["consistency_gr_bs8_fs8"]
+        max_sig = max(
+            pv["equiv_sigma"]
+            for pair in cf["pairwise"].values()
+            for pv in pair.values()
+        )
+        annot = (
+            rf"Free $(b\sigma_8,f\sigma_8)$: $\chi^2={cf['chi2_restricted']['chi2']:.2f}/4\;(p={cf['chi2_restricted']['p_value']:.2f})$"
+            "\n"
+            rf"Max pairwise tension: ${max_sig:.2f}\sigma$"
+            "\n"
+            rf"GR $(b\sigma_8,f\sigma_8)$: $\chi^2={cg['chi2_restricted']['chi2']:.2f}/4\;(p={cg['chi2_restricted']['p_value']:.2f})$"
+        )
+    else:
+        c_free = d5["consistency_free"]
+        annot = (
+            rf"Free $\chi^2/\mathrm{{dof}} = {c_free['chi2']:.2f}/{c_free['dof']}\;(p={c_free['p_value']:.2f})$"
+            "\n"
+            rf"GR $\chi^2/\mathrm{{dof}} = {d5['consistency_gr']['chi2']:.2f}/{d5['consistency_gr']['dof']}\;(p={d5['consistency_gr']['p_value']:.2f})$"
+        )
     ax.text(
-        0.96, 0.05,
-        rf"Free $\chi^2/\mathrm{{dof}} = {c_free['chi2']:.2f}/{c_free['dof']}\;(p={c_free['p_value']:.2f})$"
-        "\n"
-        rf"GR $\chi^2/\mathrm{{dof}} = {d5['consistency_gr']['chi2']:.2f}/{d5['consistency_gr']['dof']}\;(p={d5['consistency_gr']['p_value']:.2f})$",
-        transform=ax.transAxes, fontsize=7.0, ha="right", va="bottom",
-        bbox=dict(boxstyle="round,pad=0.22", fc="white", ec=PALETTE["grey"], lw=0.5, alpha=0.9),
+        0.97, 0.04, annot,
+        transform=ax.transAxes, fontsize=6.4, ha="right", va="bottom",
+        bbox=dict(boxstyle="round,pad=0.22", fc="white", ec=PALETTE["grey"], lw=0.5, alpha=0.92),
     )
-    ax.set_title(r"(b) Inter-patch consistency & baselines")
+    ax.set_title(r"(b) Single-prior joint NUTS & consistency")
 
     fig.tight_layout()
     fig.savefig(out_path)
