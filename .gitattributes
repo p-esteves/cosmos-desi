@@ -1,0 +1,3 @@
+*.pdf binary
+*.npz binary
+*.tex linguist-detectable=false
