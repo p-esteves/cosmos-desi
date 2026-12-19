@@ -22,9 +22,9 @@ share/python-wheels/
 *.egg
 MANIFEST
 
-# Temporary transfer zips
-cosmos_desi_artifacts.zip
-desi_real_artifacts.zip
+# Temporary transfer zips & smoke outputs
+*.zip
+results_*_smoke.json
 
 # Jupyter Notebook
 .ipynb_checkpoints
@@ -38,7 +38,12 @@ ENV/
 env.bak/
 venv.bak/
 
-# LaTeX
+# Manuscripts, submissions, and LaTeX build artifacts
+*.tex
+*.docx
+*cover_letter*
+paper_recon/main.pdf
+paper_recon/submissions/
 *.aux
 *.bbl
 *.blg
@@ -54,6 +59,7 @@ venv.bak/
 *.log
 *.lot
 *.out
+*.spl
 *.toc
 *.bcf
 *.run.xml
@@ -64,7 +70,8 @@ venv.bak/
 *.snm
 *.vrb
 *.pdf
-!fig_*.pdf
+!paper_recon/figs/fig_*.pdf
+!diagnostics_output/fig_*.pdf
 *Notes.bib
 
 # OS generated files
